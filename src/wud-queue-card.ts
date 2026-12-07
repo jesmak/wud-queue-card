@@ -2,9 +2,9 @@
  * A dashboard card for What's Up Docker's container updates. The containers are grouped by compose
  * project, and services of one project that run the same image are one row, installed together.
  *
- * Two sections share the card: the updates waiting, and the containers already up to date. Only one is
- * open at a time; the other is a single row that opens it. Rows are listed in the order they should be
- * installed, with WUD's own container last.
+ * The updates waiting are always in view, in the order they should be installed, with WUD's own container last. The
+ * containers already up to date fold open under them. While nothing waits, the card shows a row per compose project,
+ * tiles of what there is, or one line, as its `when_quiet` says.
  *
  * Installing calls `update.install` on the row's entities. The card keeps an eye on what it started, so
  * an install that fails shows on its row while the card is open; WUD itself reports no failures.
@@ -13,7 +13,7 @@ import { LitElement, css, html, nothing } from "lit";
 import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
-import { CARD_VERSION, DEFAULT_SCROLL_INDICATOR, DONE_KEEP } from "./const";
+import { CARD_VERSION, DONE_KEEP } from "./const";
 import {
     containerOf,
     follow,
@@ -28,11 +28,24 @@ import {
 } from "./containers";
 import type { Followed, Install } from "./containers";
 import "./editor";
-import { ScrollFade, fadeStyles, scrollIndicator, validScrollIndicator } from "./fade";
+import { ScrollFade, fadeStyles } from "./fade";
 import type { HomeAssistant } from "./hass";
-import { gridMinRows, heightCardSize, heightStyle, validHeight } from "./height";
+import {
+    cardSize,
+    filledHeights,
+    gridRows,
+    heightStyle,
+    listHeight,
+    removedOptions,
+    rowsHeight,
+    validHeight,
+    validListRows,
+    validRows,
+    wholeRows,
+} from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { drawnScale, fillLimit, filledHeight, filledStyle, heldSpare, spareRoom, validRowStep } from "./rows";
+import { lookHeader, lookScroll, markBar, revealIn } from "./look";
+import { WHEN_QUIET } from "./types";
 import type { Container, Project, Queue, Unit, WudQueueCardConfig } from "./types";
 
 console.info(
@@ -59,36 +72,7 @@ registry.customCards.push({
     preview: true,
 });
 
-type Section = "pending" | "current";
-
-/** The status line under the title, kept to one line, which a card with no title shows in the title's place instead. */
-const STATUS_LINE_PX = 14;
-
-/**
- * The parts of a held card besides its first waiting row: the header with the round button of a narrow card, the status
- * line, the progress bar, the list's top padding, both section lines, the open section's bottom padding and the card's
- * border.
- */
-const HELD_FRAME_PX = 44 + STATUS_LINE_PX + 12 + 6 + 2 * 34 + 4 + 2;
-
-/**
- * The most the first waiting row needs on a held card this wide or wider, at any width from there up: a compose project's
- * label and its first row, with a 19-character name and 22-character versions, the row queued or updating, wrapping as the
- * width needs. Measured held, with the scrollbar, from 140 px up. The worst is just under 300 px, where the narrow layout
- * still holds. A card narrower than its columns allow (in a stack, or by a theme) takes the steps below 214.
- */
-const FIRST_ROW_PX: [number, number][] = [
-    [214, 126],
-    [180, 134],
-    [160, 152],
-    [150, 222],
-    [0, 313],
-];
-
-/**
- * Docker was first released in March 2013 (v0.1.0). An image dated before that year carries a reproducible build's
- * placeholder, such as 1970-01-01.
- */
+/** An image dated before this has no real build date, such as a placeholder at the start of 1970, and is left out of the oldest. */
 const DOCKER_EPOCH = Date.UTC(2013, 0, 1);
 
 const px = (value: string) => parseFloat(value) || 0;
@@ -99,49 +83,34 @@ const px = (value: string) => parseFloat(value) || 0;
  */
 const SLACK_PX = 0.01;
 
-/** The large check under a held card's one line and the room under it, as in its styles: 100 px and 20 px. */
-const LARGE_CHECK_PX = 120;
-
-/** The parts the card itself puts in its ha-card, one after another. */
-const CARD_PARTS = [".hd", ".hd-sub", ".bar", ".list", ".idle", ".message"].map((part) => `:scope > ${part}`).join(", ");
-
 /**
- * The list's height once its folds have slid open or shut, so the card is on its rows as a slide begins. A shut fold ends
- * at nothing, an open one at its content, measured from where its last part ends, as its box is clipped while it slides.
- * Drawn sizes are divided by the card's `scale`, as its paddings and margins are in the layout's pixels.
+ * The least rows the card can be held to. At the narrowest the card's columns give, they fit the header, the status
+ * line, the progress bar, a compose project's name, one waiting row with its name and versions wrapped, and the line
+ * of those up to date.
  */
-export function listEndHeight(list: HTMLElement, scale = 1): number {
-    const style = getComputedStyle(list);
-    let height = px(style.paddingTop) + px(style.paddingBottom);
-    for (const child of list.children) {
-        const part = child as HTMLElement;
-        const partStyle = getComputedStyle(part);
-        // Its own margins too, such as the room a held card keeps under an open section that is the list's last part.
-        const margins = px(partStyle.marginTop) + px(partStyle.marginBottom);
-        if (!part.classList.contains("fold")) {
-            height += margins + part.getBoundingClientRect().height / scale;
-            continue;
-        }
-        const inner = part.firstElementChild as HTMLElement | null;
-        const content = inner?.firstElementChild as HTMLElement | null;
-        const last = content?.lastElementChild as HTMLElement | null;
-        if (!part.classList.contains("open") || !content || !last) {
-            continue;
-        }
-        const contentStyle = getComputedStyle(content);
-        height +=
-            margins +
-            (last.getBoundingClientRect().bottom - content.getBoundingClientRect().top) / scale +
-            px(getComputedStyle(last).marginBottom) +
-            px(contentStyle.paddingBottom);
-    }
-    return height;
+const MIN_ROWS = 5;
+
+/** The room between the list and the line under it, as in the styles. */
+const LIST_END_PX = 8;
+
+/** Under this width the card's padding is 12 px, and what goes with it tightens. */
+const NARROW_PX = 400;
+
+/** How much taller a part gets once its folds have slid open or shut: nothing while none is sliding. */
+function slideLeft(part: HTMLElement): number {
+    return [...part.querySelectorAll<HTMLElement>(".fold")]
+        .filter((fold) => !fold.parentElement?.closest(".fold:not(.open)"))
+        .reduce((sum, fold) => {
+            const full = fold.classList.contains("open") ? (fold.firstElementChild?.scrollHeight ?? 0) : 0;
+            return sum + full - fold.getBoundingClientRect().height;
+        }, 0);
 }
 
-type HeaderState = "current" | "pending" | "running" | "failed";
+type HeaderState = "current" | "stopped" | "pending" | "running" | "failed";
 
 const HEADER_ICONS: Record<HeaderState, string> = {
     current: "mdi:check-circle-outline",
+    stopped: "mdi:stop-circle-outline",
     pending: "mdi:arrow-up-circle-outline",
     running: "mdi:sync",
     failed: "mdi:alert-circle-outline",
@@ -152,36 +121,38 @@ function running(unit: Unit, followed: Map<string, Followed>): boolean {
     return unit.installing || followed.get(unit.key)?.status === "running";
 }
 
+/** WUD says only what Docker does, so anything but running counts as stopped, whatever Docker calls it. */
+function stopped(container: Container): boolean {
+    return container.status !== "" && container.status !== "running";
+}
+
 @customElement("wud-queue-card")
 export class WudQueueCard extends LitElement {
     @property({ attribute: false }) public hass?: HomeAssistant;
     /** Set by the dashboard: "grid" in a sections view. */
     @property({ attribute: false }) public layout?: string;
     @state() private config?: WudQueueCardConfig;
-    /** The open section. Until one is chosen, the waiting updates are open when there are any. */
-    @state() private open?: Section | "none";
+    /** Whether the up-to-date rows are open. */
+    @state() private open = false;
+    /** The compose projects that are open while nothing waits, by key. */
+    @state() private opened = new Set<string>();
     /** The installs this card started, by row, until the page is reloaded. */
     @state() private installs = new Map<string, Install>();
     @state() private now = Date.now();
     private timer?: number;
     /** Each container as last seen with a usable entity, for while WUD recreates it. */
     private known = new Map<string, Container>();
-    /** Whether anything was waiting at the last update, to notice when the first update comes in. */
-    private hadPending?: boolean;
     /** A queue action sent and not yet answered. Its button stays disabled meanwhile, so the press shows. */
     @state() private acting = false;
-    /** While the sections slide, the lists don't scroll, so no scrollbar flashes as one grows. */
+    /** Whether a fold is sliding open or shut, which hides the scrollbar's thumb, as it would change size on every frame. */
     @state() private sliding = false;
     private slideTimer?: number;
-    /** On automatic rows in a sections view, the height that ends on the card's row step, and what of it the content leaves over. */
-    @state() private filled = 0;
-    @state() private spare = 0;
-    /** The card's width when last measured, 0 before it is drawn. */
-    @state() private width = 0;
+    /** Whether the card is under NARROW_PX wide, as measured. */
+    @state() private narrow = false;
+    /** Whether the header's button is only its icon, as its text would cut the title short. */
+    @state() private tight = false;
     /** As last measured, whether the waiting rows' versions fit beside their names. */
     @state() private beside = false;
-    /** As last measured, whether the room under a held card's one line fits the large check with its lines. */
-    @state() private largeCheck = false;
     private frame?: number;
     private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measureSoon());
     /** How each remembered install is going, worked out once per update. */
@@ -191,12 +162,11 @@ export class WudQueueCard extends LitElement {
 
     constructor() {
         super();
-        // Fades the edges of what scrolls while the card is held to a height, the open section or the lines under the shut one,
-        // through the card's own lifecycle.
+        // Fades the edges of the list where it scrolls, through the card's own lifecycle.
         new ScrollFade(
             this,
-            () => (this.heightStyle() ? this.renderRoot.querySelectorAll<HTMLElement>(".fold.open .scroll, .idle") : []),
-            () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR),
+            () => this.renderRoot.querySelectorAll<HTMLElement>(".list"),
+            () => (this.config?.hide_scrollbar ? "fade" : "both"),
         );
     }
 
@@ -209,6 +179,8 @@ export class WudQueueCard extends LitElement {
     }
 
     public setConfig(config: WudQueueCardConfig): void {
+        const error = (key: string, values: Record<string, string> = {}): Error =>
+            new Error(translate(browserLanguage(), key).replace(/\{(\w+)\}/g, (match, name: string) => values[name] ?? match));
         // One entity may be written without a list around it.
         const list = (value: unknown): string[] | undefined => {
             if (value === undefined || (Array.isArray(value) && value.every((v) => typeof v === "string"))) {
@@ -217,51 +189,48 @@ export class WudQueueCard extends LitElement {
             if (typeof value === "string") {
                 return [value];
             }
-            throw new Error(translate(browserLanguage(), "common.invalid_configuration"));
+            throw error("common.invalid_configuration");
         };
         if (!config) {
-            throw new Error(translate(browserLanguage(), "common.invalid_configuration"));
+            throw error("common.invalid_configuration");
         }
         const entities = list(config.entities);
         const exclude = list(config.exclude);
         const manual = list(config.manual);
-        if (!validHeight(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_height"));
+        const removed = removedOptions(config);
+        if (removed.length > 0) {
+            throw error("common.removed_options", { options: removed.join(", ") });
         }
-        if (!validRowStep(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_row_step"));
+        if (!validRows(config, MIN_ROWS)) {
+            throw error("common.invalid_rows", { min: String(MIN_ROWS) });
         }
-        if (!validScrollIndicator(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_scroll_indicator"));
+        if (!validHeight(config, MIN_ROWS)) {
+            throw error("common.invalid_height", { min: String(rowsHeight(MIN_ROWS)) });
+        }
+        if (!validListRows(config)) {
+            throw error("common.invalid_list_rows");
+        }
+        if (config.when_quiet !== undefined && !WHEN_QUIET.includes(config.when_quiet)) {
+            throw error("common.invalid_when_quiet");
+        }
+        // A quoted "false" would otherwise count as set, and a number as a title or a device would fail later.
+        const typed = (value: unknown, type: string): boolean => value === undefined || value === null || typeof value === type;
+        if (!typed(config.hide_scrollbar, "boolean") || !typed(config.title, "string") || !typed(config.device, "string")) {
+            throw error("common.invalid_configuration");
         }
         this.config = { ...config, entities, exclude, manual };
     }
 
     public getCardSize(): number {
-        const pending = this.projects()
-            .flatMap((p) => p.units)
-            .filter((u) => u.pending).length;
-        return heightCardSize(this.config ?? {}, 2 + Math.min(pending, 6), this.minimumHeight());
+        return cardSize(this.config ?? {});
     }
 
-    // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row in
-    // a compose project has too little room left for its name beside the project's indent, its icon and its button.
+    // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row
+    // has too little room left for its name beside its icon and its button. With no rows or height of its own the card
+    // follows its content, which the layout tab calls automatic.
     public getGridOptions(): Record<string, unknown> {
-        return { columns: 12, min_columns: 9, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
-    }
-
-    /**
-     * Held to a height, the header, the status line, the progress bar, both section lines and the first waiting row with its
-     * project's label still fit, at any width the card's 9 columns or more allow, or at its measured width if narrower. The
-     * texts above the open section keep to one line then.
-     */
-    private minimumHeight(): number {
-        const width = this.width || Infinity;
-        return HELD_FRAME_PX - (this.untitled() ? STATUS_LINE_PX : 0) + FIRST_ROW_PX.find(([least]) => width >= least)![1];
-    }
-
-    private heightStyle(): string {
-        return heightStyle(this.config ?? {}, this.layout, this.minimumHeight());
+        const rows = gridRows(this.config ?? {});
+        return { columns: 12, min_columns: 9, min_rows: MIN_ROWS, ...(rows === undefined ? {} : { rows }) };
     }
 
     public connectedCallback(): void {
@@ -295,77 +264,90 @@ export class WudQueueCard extends LitElement {
     private measureSoon(): void {
         cancelAnimationFrame(this.frame ?? 0);
         this.frame = requestAnimationFrame(() => {
-            // A layout that changes is drawn on the next render, which measures again. Rows filled to the one still drawn
-            // would hold the card at a wrong height for a frame.
-            if (this.measureBeside() && this.measureIdle()) {
+            markBar(this, this.renderRoot.querySelector<HTMLElement>(".look-scroll"));
+            const width = this.renderRoot.querySelector<HTMLElement>("ha-card")?.offsetWidth ?? 0;
+            if (width > 0 && width < NARROW_PX !== this.narrow) {
+                this.narrow = !this.narrow;
+                return;
+            }
+            if (!this.measureAction()) {
+                return;
+            }
+            // A layout that changes is drawn on the next render, which measures again.
+            if (this.measureBeside()) {
                 this.fillRows();
             }
         });
     }
 
     /**
-     * Held to a set height with nothing waiting, the check under the line is the large one when the room fits it with its
-     * lines, so the room doesn't scroll for it. The room's height comes from the card and the lines' from its width, so
-     * neither changes with the check's size and the choice can't flip back and forth. The room is measured as it will be once
-     * the list has slid shut, so the check doesn't start small while the list still takes the room and grow at the slide's
-     * end. Returns false when the layout changed.
+     * Following its content in a sections view, the card ends on a whole row, so the cards under it stay on the rows. What
+     * that leaves over goes to a list that scrolls, and otherwise is between the list and the line under it. The height
+     * is the one the card comes to once its folds have slid, so the card slides there with them rather than a row at a time.
      */
-    private measureIdle(): boolean {
+    private fillRows(): void {
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
-        const idle = card?.querySelector<HTMLElement>(":scope > .idle");
-        const lines = idle?.querySelector<HTMLElement>(":scope > .idle-lines");
         const list = card?.querySelector<HTMLElement>(":scope > .list");
-        // While the list slides shut, it may leave the room no height at all yet.
-        const listHeight = list?.getBoundingClientRect().height ?? 0;
-        if (!card || !idle || !lines || (!idle.clientHeight && !listHeight)) {
-            return true;
+        if (!card) {
+            return;
         }
-        const scale = drawnScale(card);
-        const sliding = list ? Math.max(0, listHeight / scale - listEndHeight(list, scale)) : 0;
-        const style = getComputedStyle(idle);
-        const room = idle.clientHeight + sliding - px(style.paddingTop) - px(style.paddingBottom);
-        const large = LARGE_CHECK_PX + px(style.rowGap) + px(getComputedStyle(lines).height) <= room + SLACK_PX;
-        if (large === this.largeCheck) return true;
-        this.largeCheck = large;
-        return false;
+        if (this.layout !== "grid" || heightStyle(this.config ?? {}, this.layout) !== "") {
+            card.style.minHeight = "";
+            list?.style.removeProperty("max-height");
+            return;
+        }
+        const box = card.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
+        if (!list) {
+            const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
+            card.style.minHeight = `${wholeRows(end - box.top + foot - SLACK_PX)}px`;
+            return;
+        }
+        const line = list.nextElementSibling;
+        const under = (line instanceof HTMLElement ? LIST_END_PX + line.getBoundingClientRect().height : 0) + foot;
+        const listBox = list.getBoundingClientRect();
+        // A scroll height is a whole number, so a list that shows all of its content is measured by its box.
+        const tall = (list.scrollHeight > list.clientHeight ? list.scrollHeight : listBox.height) + slideLeft(list);
+        const fill = filledHeights(listBox.top - box.top + under, tall, listHeight(this.config ?? {}));
+        card.style.minHeight = `${fill.card}px`;
+        if (fill.list === undefined) {
+            list.style.removeProperty("max-height");
+        } else {
+            list.style.maxHeight = `${fill.list}px`;
+        }
     }
 
     /**
      * Puts the waiting rows' versions beside their names only when they fit there: when a name's longest word, the gap and
      * the whole version fit in the row's texts, and no row is taller than with its version under its name. Then every
-     * waiting row, a shut section's included, so the list keeps one layout. The list is held to its drawn height meanwhile,
-     * its overflow clipped, so nothing around it moves, and a section that scrolls is put back where it was.
-     * Returns false when the layout changed.
+     * waiting row, so the list keeps one layout. The list is held to its drawn height meanwhile, its overflow clipped,
+     * so nothing around it moves. Returns false when the layout changed.
      */
     private measureBeside(): boolean {
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
         const list = card?.querySelector<HTMLElement>(":scope > .list");
         const infos = list ? [...list.querySelectorAll<HTMLElement>(".row.unit > .info")] : [];
         if (!card || !list?.clientWidth || infos.length === 0) {
-            if (this.beside && card?.clientWidth) {
-                this.beside = false;
-            }
             return true;
         }
         const heights = (): number[] => infos.map((info) => px(getComputedStyle(info).height));
         const was = card.classList.contains("beside");
-        const scrollers = [...list.querySelectorAll<HTMLElement>(".scroll")].map((scroll) => [scroll, scroll.scrollTop] as const);
         // A computed height has six significant digits, which can fall short of the 1/64 px a browser lays out in, and the
-        // list held to that would shrink by a fraction while it is measured. So it is held to the 1/64 px it rounds to.
+        // list held to that would shrink by a fraction while it is measured. So it is held to the 1/64 px it rounds to. Its
+        // content is held too, so a list that scrolls keeps its place while the rows measured beside are shorter.
+        const content = list.firstElementChild as HTMLElement | null;
         list.style.height = `${Math.round(px(getComputedStyle(list).height) * 64) / 64}px`;
         list.style.overflow = "hidden";
         list.style.overflowAnchor = "none";
+        content?.style.setProperty("min-height", `${Math.round(px(getComputedStyle(content).height) * 64) / 64}px`);
         card.classList.remove("beside");
         const under = heights();
         card.classList.add("beside");
         const sideBySide = heights();
         card.classList.add("measuring");
-        // A narrow card's rows lay their texts out on a grid of their own, with no box for the texts to measure.
         const fits = infos.every((info, i) => {
             const style = getComputedStyle(info);
-            if (style.display !== "flex") {
-                return false;
-            }
             const parts = [...info.children].reduce((sum, part) => sum + px(getComputedStyle(part).width), 0);
             return parts + px(style.columnGap) <= px(style.width) + SLACK_PX && sideBySide[i] <= under[i] + SLACK_PX;
         });
@@ -374,89 +356,111 @@ export class WudQueueCard extends LitElement {
         list.style.height = "";
         list.style.overflow = "";
         list.style.overflowAnchor = "";
-        // Rows measured shorter shrink what a section can scroll, and the browser pulls a section scrolled deep back up.
-        for (const [scroll, top] of scrollers) {
-            if (scroll.scrollTop !== top) {
-                scroll.scrollTop = top;
-            }
-        }
+        content?.style.removeProperty("min-height");
         if (fits === this.beside) return true;
         this.beside = fits;
         return false;
     }
 
     /**
-     * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
-     * with `row_step: half`, so the cards under it stay on the rows, up to the limit of a card that grows up to one. The
-     * room left over goes under the status line, or under the
-     * progress bar while the queue has one.
-     * Measured to where the folds' slides end rather than where they are, so the card is on its rows as a slide begins.
+     * The header's button gives up its text when the title would be cut short beside it, as measured with the text shown.
+     * Returns false when that changed.
      */
-    private fillRows(): void {
+    private measureAction(): boolean {
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
-        if (!card || !card.clientWidth) {
-            return;
+        const texts = card?.querySelector(".action") ? [...card.querySelectorAll<HTMLElement>(".look-header .look-title")] : [];
+        if (!card || texts.length === 0) {
+            return true;
         }
-        const scale = drawnScale(card);
-        // The card's whole width, border included, as the widths the columns give are, unscaled.
-        const width = Math.round(card.getBoundingClientRect().width / scale);
-        if (width !== this.width) {
-            this.width = width;
+        const was = card.classList.contains("tight");
+        card.classList.remove("tight");
+        const cut = texts.some((text) => text.scrollWidth > text.clientWidth);
+        card.classList.toggle("tight", was);
+        if (cut === this.tight) {
+            return true;
         }
-        const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-        const held = !limit && Boolean(this.heightStyle());
-        if (!limit && !held) {
-            if (this.filled) this.filled = 0;
-            if (this.spare) this.spare = 0;
-            return;
-        }
-        // The card's parts one after another, never the card's own height, which is the min-height set here, and only its
-        // own parts, never an element a theme adds to it. The list counts as its folds will end.
-        const style = getComputedStyle(card);
-        let content = px(style.borderTopWidth) + px(style.borderBottomWidth) + px(style.paddingTop) + px(style.paddingBottom);
-        for (const part of card.querySelectorAll<HTMLElement>(CARD_PARTS)) {
-            const partStyle = getComputedStyle(part);
-            const height = part.classList.contains("list") ? listEndHeight(part, scale) : part.getBoundingClientRect().height / scale;
-            content += px(partStyle.marginTop) + height + px(partStyle.marginBottom);
-        }
-        // The spare room as drawn now, which while a slide goes on is somewhere between the old and the new.
-        const list = card.querySelector<HTMLElement>(":scope > .list, :scope > .message");
-        content -= Math.max(0, list ? px(getComputedStyle(list).marginTop) : 0);
-        // Held to a height, less than a row to spare goes above the list as on filled rows, and more under it. The check
-        // shown while nothing waits grows to take whatever is left, so with it there is none, and as its drawn height
-        // counts as content, it would keep any room once given.
-        if (held) {
-            const idle = card.querySelector(":scope > .idle");
-            const spare = idle ? 0 : heldSpare(card.getBoundingClientRect().height / scale, content);
-            if (this.filled) this.filled = 0;
-            if (spare !== this.spare) this.spare = spare;
-            return;
-        }
-        const filled = filledHeight(content, this.config ?? {}, limit);
-        const spare = spareRoom(filled, content);
-        if (filled !== this.filled) {
-            this.filled = filled;
-        }
-        if (spare !== this.spare) {
-            this.spare = spare;
-        }
+        this.tight = cut;
+        return false;
     }
 
-    /** The card's inline style: the height it is held to, or the rows it fills up to any limit, with their spare room above the list. */
+    /** The card's inline style: the height it is held to, or the most its list takes while it follows its content. */
     private cardStyle(): string {
-        const style = filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
-        return this.spare ? [style, `--wq-spare: ${this.spare}px`].filter(Boolean).join("; ") : style;
+        return heightStyle(this.config ?? {}, this.layout) || `--wq-list: ${listHeight(this.config ?? {})}px`;
     }
 
-    /** The card's classes: held to a height, its texts above the open section keep to one line, and a slide moves its rows along. */
     private cardClass(): string {
-        return [this.heightStyle() && "held", this.sliding && "sliding", this.beside && "beside"].filter(Boolean).join(" ");
+        const held = heightStyle(this.config ?? {}, this.layout) !== "";
+        return [
+            held ? "held" : "follows",
+            this.beside && "beside",
+            this.narrow && "narrow",
+            this.tight && "tight",
+            this.sliding && "look-sliding",
+        ]
+            .filter(Boolean)
+            .join(" ");
     }
 
-    /** Whether the card is held to a height that is set, fixed or in rows, and so may have room left under its content. */
-    private setHeight(): boolean {
-        return this.heightStyle().startsWith("height");
+    private readonly toggleAll = (): void => {
+        this.open = !this.open;
+        this.slide();
+    };
+
+    private toggle(key: string): void {
+        const opened = new Set(this.opened);
+        if (!opened.delete(key)) {
+            opened.add(key);
+        }
+        this.opened = opened;
+        this.slide();
     }
+
+    /** A fold set sliding, until its slide ends, or a second in case no end comes. */
+    private slide(): void {
+        this.sliding = true;
+        window.clearTimeout(this.slideTimer);
+        this.slideTimer = window.setTimeout(() => (this.sliding = false), 1000);
+        // With motion reduced nothing slides and no slide ends, so what opened is shown once it is drawn.
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            const before = new Set(this.renderRoot.querySelectorAll(".fold.open"));
+            void this.updateComplete.then(() =>
+                requestAnimationFrame(() => {
+                    this.renderRoot.querySelectorAll<HTMLElement>(".fold.open").forEach((fold) => !before.has(fold) && this.reveal(fold));
+                    window.clearTimeout(this.slideTimer);
+                    this.sliding = false;
+                }),
+            );
+        }
+    }
+
+    /** Scrolls the list to show a fold that opened, with the line that opened it, as it may have opened under the list's edge. */
+    private reveal(fold: HTMLElement): void {
+        const scroller = fold.closest<HTMLElement>(".list");
+        if (!scroller) {
+            return;
+        }
+        const opener = fold.previousElementSibling;
+        revealIn(scroller, opener instanceof HTMLElement && opener.matches(".sum") ? opener : fold, fold);
+    }
+
+    /** A fold that has slid open is scrolled into view. */
+    private readonly slid = (event: TransitionEvent): void => {
+        const target = event.target as HTMLElement;
+        if (event.propertyName !== "grid-template-rows" || !target.classList?.contains("fold")) {
+            return;
+        }
+        if (target.classList.contains("open")) {
+            this.reveal(target);
+        }
+        // Another fold may still be sliding, as one reversed halfway ends before the one opening beside it.
+        const moving = [...this.renderRoot.querySelectorAll(".fold")].some(
+            (fold) => fold !== target && (fold.getAnimations?.().length ?? 0) > 0,
+        );
+        if (!moving) {
+            window.clearTimeout(this.slideTimer);
+            this.sliding = false;
+        }
+    };
 
     protected shouldUpdate(changed: PropertyValues): boolean {
         if (!this.config || !changed.has("hass") || changed.size > 1) {
@@ -491,12 +495,6 @@ export class WudQueueCard extends LitElement {
     protected willUpdate(): void {
         this.projectList = this.projects();
         const units = new Map(this.projectList.flatMap((p) => p.units.map((u) => [u.key, u] as const)));
-        // The first update to come in opens the waiting list, whichever section was open. Later ones leave it be.
-        const pending = [...units.values()].some((u) => u.pending);
-        if (this.hadPending === false && pending) {
-            this.open = undefined;
-        }
-        this.hadPending = pending;
         const installs = new Map<string, Install>();
         this.followed = new Map();
         for (const [key, install] of this.installs) {
@@ -540,8 +538,8 @@ export class WudQueueCard extends LitElement {
         const projects = this.projectList;
         const title = this.config.title ?? this.text("common.title");
         if (projects.length === 0) {
-            return html`<ha-card style=${this.cardStyle()} class=${this.cardClass()}>
-                <div class="hd"><div class="hd-title" title=${title}>${title}</div></div>
+            return html`<ha-card style=${this.cardStyle()}>
+                <div class="look-header hd"><div class="look-title hd-title" title=${title}>${title}</div></div>
                 <div class="message">${this.text("common.no_entities")}</div>
             </ha-card>`;
         }
@@ -553,8 +551,7 @@ export class WudQueueCard extends LitElement {
         const currentProjects = projects.filter((p) => !p.units.some(active));
         const pendingUnits = pendingProjects.flatMap((p) => p.units).filter(active);
         const currentCount = currentProjects.reduce((n, p) => n + p.units.length, 0);
-        // With updates waiting, one of the two sections is always open. Without, the up-to-date one opens and shuts.
-        const open: Section | "none" = this.open === "current" ? "current" : pendingUnits.length > 0 ? "pending" : "none";
+        const down = projects.flatMap((p) => p.units.flatMap((u) => u.containers)).filter(stopped).length;
         // The queue takes installs at any time, except while it stops, while a call to it is on its way, or while its
         // sensor is away, as the integration starts. Without the integration, one install runs at a time.
         const busy =
@@ -569,111 +566,99 @@ export class WudQueueCard extends LitElement {
               ? "failed"
               : pendingUnits.some((u) => u.pending)
                 ? "pending"
-                : "current";
-        const status = this.statusText(pendingUnits, followed, queue);
+                : down > 0
+                  ? "stopped"
+                  : "current";
+        const status = this.statusText(pendingUnits, followed, queue, down);
+        const icon = html`<span class="look-disc hd-icon ${state}"
+            ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
+        ></span>`;
+        const action = queue ? this.queueAction(queue, pendingUnits, followed) : nothing;
+        const card = (content: unknown) =>
+            html`<ha-card class=${this.cardClass()} style=${this.cardStyle()} @transitionend=${this.slid}>
+                ${this.header(icon, title, status, action)} ${queue && queue.items.length > 0 ? this.progress(queue) : nothing} ${content}
+            </ha-card>`;
+        const rest = (): TemplateResult =>
+            this.fold(
+                this.open,
+                html`<div class="rest">${currentProjects.map((p) => this.currentProject(p, pendingUnits.length > 0))}</div>`,
+            );
 
-        // Held to a set height with nothing waiting and nothing open, the room under the one line goes to a check.
-        const idle = pendingUnits.length === 0 && open !== "current" && this.setHeight();
+        if (pendingUnits.length === 0) {
+            const mode = this.config.when_quiet ?? "groups";
+            if (mode === "groups") {
+                return card(
+                    html`<div class="list look-scroll">
+                        <div class="body">${currentProjects.map((p) => this.quietProject(p))}</div>
+                    </div>`,
+                );
+            }
+            return card(
+                html`${mode === "tiles" ? this.tiles() : nothing} ${this.switchLine(currentCount, true)}
+                    <div class="list look-scroll"><div class="body">${rest()}</div></div>`,
+            );
+        }
+        return card(
+            html`<div class="list look-scroll">
+                    <div class="body">
+                        ${pendingProjects.map((p) => this.pendingProject(p, active, followed, busy))} ${currentCount > 0 ? rest() : nothing}
+                    </div>
+                </div>
+                ${currentCount > 0 ? this.switchLine(currentCount) : nothing}`,
+        );
+    }
 
-        return html`
-            <ha-card style=${this.cardStyle()} class=${this.cardClass()}>
-                <div class="hd">
-                    <ha-icon class="hd-icon ${state}" icon=${HEADER_ICONS[state]}></ha-icon>
-                    ${
-                        this.untitled()
-                            ? html`<div class="hd-title hd-status" title=${status}>${status}</div>`
-                            : html`<div class="hd-title" title=${title}>${title}</div>`
-                    }
-                    ${queue ? this.queueAction(queue, pendingUnits, followed) : nothing}
-                </div>
-                ${this.untitled() ? nothing : html`<div class="hd-sub" title=${status}>${status}</div>`}
-                ${queue && queue.items.length > 0 ? this.progress(queue) : nothing}
-                <div class=${idle ? "list shut" : "list"}>
-                    ${
-                        pendingUnits.length === 0
-                            ? nothing
-                            : html`${
-                                  currentCount === 0
-                                      ? nothing
-                                      : open === "pending"
-                                        ? this.switchLine(this.text("common.pending_count", { n: pendingUnits.length }), "pending")
-                                        : this.switchRow(
-                                              this.text("common.pending_count", { n: pendingUnits.length }),
-                                              "pending",
-                                              this.sectionPill(pendingUnits, followed),
-                                          )
-                              }
-                              ${this.fold(
-                                  open === "pending",
-                                  html`<div class="scroll pending">
-                                      ${pendingProjects.map((p) => this.pendingProject(p, active, followed, busy))}
-                                  </div>`,
-                              )}`
-                    }
-                    ${
-                        currentCount === 0
-                            ? nothing
-                            : html`${
-                                  open === "current" && pendingUnits.length > 0
-                                      ? this.switchLine(this.text("common.current_count", { n: currentCount }), "current")
-                                      : this.switchRow(
-                                            this.text("common.current_count", { n: currentCount }),
-                                            open === "current" ? "none" : "current",
-                                        )
-                              }
-                              ${this.fold(
-                                  open === "current",
-                                  html`<div class="scroll current">${currentProjects.map((p) => this.currentProject(p))}</div>`,
-                              )}`
-                    }
-                </div>
-                ${idle ? this.idle() : nothing}
-            </ha-card>
-        `;
+    /** The header: the icon and the title, or without a title the status line in its place, and the line under it. */
+    private header(icon: TemplateResult, title: string, status: string, action: unknown): TemplateResult {
+        if (this.untitled()) {
+            return html`<div class="look-header hd">
+                ${icon}
+                <div class="look-title hd-title hd-status" title=${status}>${status}</div>
+                ${action}
+            </div>`;
+        }
+        return html`<div class="look-header hd">
+                ${icon}
+                <div class="look-title hd-title" title=${title}>${title}</div>
+                ${action}
+            </div>
+            <div class="look-sub hd-sub" title=${status}>${status}</div>`;
+    }
+
+    /** The line of those up to date, with the button that opens them. While nothing waits it is above the list. */
+    private switchLine(count: number, quiet = false): TemplateResult {
+        const text = this.text("common.current_count", { n: count });
+        return html`<div class="switch ${quiet ? "quiet" : ""}">
+            <span class="switch-text" title=${text}>${text}</span>
+            <button class="show" aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleAll}>
+                ${this.text(this.open ? "common.hide" : "common.show")}
+            </button>
+        </div>`;
     }
 
     /**
-     * The room a card held to a set height has under its one shut line while nothing waits: a check, and lines on the
-     * containers. How many containers and compose projects there are, per Docker host when there are several, the oldest
-     * installed image by when it was built, and how many containers aren't running, when any. More lines than fit scroll.
+     * Tiles for while nothing waits: how many containers and compose projects there are, how many containers aren't
+     * running, and the age of the oldest installed image by when it was built.
      */
-    private idle(): TemplateResult {
+    private tiles(): TemplateResult {
         const containers = this.projectList.flatMap((p) => p.units.flatMap((u) => u.containers));
-        const watchers = [...new Set(containers.map((c) => c.watcher))].sort();
-        const lines = watchers.map((watcher) => {
-            const own = containers.filter((c) => c.watcher === watcher);
-            const projects = new Set(own.filter((c) => c.stack).map((c) => c.stack)).size;
-            const text = [
-                watchers.length > 1 ? watcher : "",
-                this.count("containers", own.length),
-                projects > 0 ? this.count("projects", projects) : "",
-            ]
-                .filter(Boolean)
-                .join(" · ");
-            return { icon: "mdi:docker", text };
-        });
+        const projects = new Set(containers.filter((c) => c.stack).map((c) => `${c.watcher}|${c.stack}`)).size;
+        const down = containers.filter(stopped).length;
         const oldest = containers
             .filter((c) => Date.parse(c.created) >= DOCKER_EPOCH)
             .sort((a, b) => Date.parse(a.created) - Date.parse(b.created))[0];
-        if (oldest) {
-            lines.push({
-                icon: "mdi:clock-outline",
-                text: this.text("common.oldest_image", { name: oldest.name, age: this.age(oldest.created) }),
-            });
-        }
-        // WUD says only what Docker does, so anything but running counts, whatever Docker calls it.
-        const stopped = containers.filter((c) => c.status && c.status !== "running").length;
-        if (stopped > 0) {
-            lines.push({ icon: "mdi:stop-circle-outline", text: this.count("not_running", stopped) });
-        }
-        return html`<div class="idle">
-            <ha-icon class="idle-icon ${this.largeCheck ? "large" : ""}" icon="mdi:check-circle-outline"></ha-icon>
-            <div class="idle-lines">
-                ${lines.map(
-                    ({ icon, text }) =>
-                        html`<div class="idle-line"><ha-icon icon=${icon}></ha-icon><span title=${text}>${text}</span></div>`,
-                )}
-            </div>
+        const tile = (value: string | number, name: string, warns = false) =>
+            html`<div class="tile ${warns ? "warns" : ""}">
+                <div class="tile-name" title=${name}>${name}</div>
+                <div class="tile-value">${value}</div>
+            </div>`;
+        return html`<div class="tiles">
+            ${tile(containers.length, this.text("tile.containers"))} ${tile(projects, this.text("tile.projects"))}
+            ${tile(down, this.text("tile.not_running"), down > 0)}
+            ${tile(
+                oldest ? this.age(oldest.created) : "–",
+                oldest ? this.text("tile.oldest_image_of", { name: oldest.name }) : this.text("tile.oldest_image"),
+            )}
         </div>`;
     }
 
@@ -682,18 +667,16 @@ export class WudQueueCard extends LitElement {
         return this.text(`common.${key}${n === 1 ? "_one" : ""}`, { n });
     }
 
-    /** How long ago a date was, in days, months or years, in the viewer's language. */
+    /** How long ago a date was, as a short count of days, months or years in the viewer's language. */
     private age(date: string): string {
         const days = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 86_400_000));
-        const format = new Intl.RelativeTimeFormat(this.language(), { numeric: "auto" });
-        if (days < 60) {
-            return format.format(-days, "day");
-        }
-        return days < 730 ? format.format(-Math.round(days / 30.44), "month") : format.format(-Math.round(days / 365.25), "year");
+        const [n, unit] =
+            days < 60 ? [days, "day"] : days < 730 ? [Math.round(days / 30.44), "month"] : [Math.round(days / 365.25), "year"];
+        return new Intl.NumberFormat(this.language(), { style: "unit", unit, unitDisplay: "short" }).format(n);
     }
 
-    /** The line under the title, or in its place without one: what is going on, or what is waiting. */
-    private statusText(units: Unit[], followed: Map<string, Followed>, queue: Queue | undefined): string {
+    /** The line under the title, or in its place without one: what is going on, what is waiting, or what isn't running. */
+    private statusText(units: Unit[], followed: Map<string, Followed>, queue: Queue | undefined, down: number): string {
         const installing = units.filter((u) => running(u, followed));
         if (installing.length > 0) {
             return this.text("common.updating", { name: installing.map((u) => u.name).join(", ") });
@@ -705,8 +688,11 @@ export class WudQueueCard extends LitElement {
         if (queue?.state === "stopped") {
             return this.text("common.queue_stopped");
         }
-        // The section line below already counts the waiting updates.
-        return this.text(units.some((u) => u.pending) ? "common.available" : "common.all_current");
+        const pending = units.filter((u) => u.pending).length;
+        if (pending > 0) {
+            return this.text("common.pending_count", { n: pending });
+        }
+        return down > 0 ? this.count("not_running", down) : this.text("common.all_current");
     }
 
     /** Whether the title is set empty, so the status line takes its place in the header. */
@@ -714,41 +700,61 @@ export class WudQueueCard extends LitElement {
         return this.config?.title === "";
     }
 
-    /** A project with something to install: its label when it has several rows, then the rows. */
+    /** A project with something to install: a panel with its name when it has several rows, then the rows. */
     private pendingProject(
         project: Project,
         active: (unit: Unit) => boolean,
         followed: Map<string, Followed>,
         busy: boolean,
     ): TemplateResult {
-        const rows = project.units.map((unit) => (active(unit) ? this.unitRow(unit, followed.get(unit.key), busy) : this.siblingRow(unit)));
+        const rows = project.units.map((unit) =>
+            active(unit) ? this.unitRow(unit, followed.get(unit.key), busy) : this.currentRow(unit, false, true),
+        );
         if (project.units.length === 1) {
-            return html`${rows}`;
+            return html`<div class="plain">${rows}</div>`;
         }
-        return html`<div class="proj">
-            ${this.projectLabel(project, !project.units.some((u) => u.pending))}
-            <div class="proj-body">${rows}</div>
+        return html`<div class="panel">${this.projectName(project)} ${rows}</div>`;
+    }
+
+    /** A project that is up to date, among the rows that open under the waiting ones. */
+    private currentProject(project: Project, slot: boolean): TemplateResult {
+        if (project.units.length === 1) {
+            return html`<div class="plain">${this.currentRow(project.units[0], false, slot)}</div>`;
+        }
+        return html`<div class="panel">
+            ${this.projectName(project)} ${project.units.map((unit) => this.currentRow(unit, false, slot))}
         </div>`;
     }
 
-    private currentProject(project: Project): TemplateResult {
-        if (project.units.length === 1) {
-            return this.siblingRow(project.units[0], false);
-        }
-        return html`<div class="proj">
-            ${this.projectLabel(project, true)}
-            <div class="proj-body">${project.units.map((unit) => this.siblingRow(unit))}</div>
+    /** A compose project's name with how many containers it has, a panel's first line. */
+    private projectName(project: Project): TemplateResult {
+        const containers = project.units.reduce((n, u) => n + u.containers.length, 0);
+        return html`<div class="grp-h">
+            <span class="grp-name" title=${project.name}>${project.name}</span><span class="count">${containers}</span>
         </div>`;
     }
 
-    /** A compose project's own row, dimmed like its containers unless one of them has an update. */
-    private projectLabel(project: Project, muted: boolean): TemplateResult {
-        const services = project.units.reduce((n, u) => n + u.containers.length, 0);
-        return html`<div class="row proj-head ${muted ? "muted" : ""}">
-            <ha-icon class="ico" icon="mdi:layers-outline"></ha-icon>
-            <div class="info">
-                <div class="name">${project.name}<span class="count">${this.text("common.services", { n: services })}</span></div>
-            </div>
+    /**
+     * A project's row while nothing waits. One with several rows has its name, how many containers it has and how many
+     * of them aren't running, and opens to its rows. One with a single row is that row.
+     */
+    private quietProject(project: Project): TemplateResult {
+        if (project.units.length === 1) {
+            return html`<div class="group">${this.currentRow(project.units[0], true)}</div>`;
+        }
+        const containers = project.units.flatMap((u) => u.containers);
+        const down = containers.filter(stopped).length;
+        const isOpen = this.opened.has(project.key);
+        return html`<div class="group">
+            <button class="sum" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.toggle(project.key)}>
+                <span class="info"><span class="name" title=${project.name}>${project.name}</span></span>
+                <span class="end">
+                    ${down > 0 ? html`<span class="away">${this.count("not_running", down)}</span>` : nothing}
+                    <span>${this.count("containers", containers.length)}</span>
+                    <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
+                </span>
+            </button>
+            ${this.fold(isOpen, html`<div class="panel">${project.units.map((unit) => this.currentRow(unit))}</div>`)}
         </div>`;
     }
 
@@ -764,58 +770,75 @@ export class WudQueueCard extends LitElement {
                 : (unit.containers.find((c) => c.pending) ?? unit.containers[0]);
         const from = status === "done" ? (moved[shown.entity_id] ?? "") : shown.installed;
         const to = status === "done" ? shown.installed : shown.latest;
+        const label = this.text("common.install", { name: unit.name });
+        // Why it failed, as far as anything told: the reason's text, or without a reason the error as it came.
+        const failure = followed?.reason
+            ? this.text(`error.${followed.reason}`, { version: shown.installed, message: followed.install.error ?? "" })
+            : (followed?.install.error ?? "");
+        // A failed row can be tried again. Its error stays under it until then.
+        const installs = !manual && (status === "pending" || status === "failed" || status === "not_run");
+        // The status is with the name, and the row's end is the button's place whether it has one or not, so every
+        // version ends at the same line.
         return html`
             <div class="row unit" role="button" tabindex="0" @click=${() => this.moreInfo(unit)} @keydown=${this.onKey(unit)}>
                 ${this.statusIcon(status)}
                 <div class="info">
-                    <div class="name">${unit.name}${this.serviceCount(unit, followed)}</div>
-                    <div class="sub ver">${from} → <span class="new">${to}</span></div>
+                    <div class="name">
+                        ${unit.name}${this.serviceCount(unit, followed)}${
+                            installs && status === "pending"
+                                ? nothing
+                                : html`<span class="pill ${status}">${this.text(`status.${status}`)}</span>`
+                        }
+                    </div>
+                    <span class="ver">${from} → <span class="new">${to}</span></span>
                 </div>
                 <div class="end">
                     ${
-                        // A failed row can be tried again. Its error stays under it until then.
-                        !manual && (status === "pending" || status === "failed" || status === "not_run")
+                        installs
                             ? html`<button
                                   class="install"
                                   ?disabled=${busy}
-                                  title=${this.text("common.install", { name: unit.name })}
-                                  aria-label=${this.text("common.install", { name: unit.name })}
+                                  title=${label}
+                                  aria-label=${label}
                                   @click=${(event: Event) => this.install(event, unit)}
                               >
                                   <ha-icon icon="mdi:arrow-up"></ha-icon>
                               </button>`
-                            : html`<span class="pill ${status}">${this.text(`status.${status}`)}</span>`
+                            : nothing
                     }
                 </div>
             </div>
-            ${
-                status === "failed"
-                    ? html`<div class="errline">
-                          ${this.text(`error.${followed?.reason ?? "version"}`, {
-                              version: shown.installed,
-                              message: followed?.install.error ?? "",
-                          })}
-                      </div>`
-                    : nothing
-            }
+            ${status === "failed" && failure ? html`<div class="errline">${failure}</div>` : nothing}
         `;
     }
 
-    /** An up-to-date row with its version: a thin line in a project's group, or a project of its own. */
-    private siblingRow(unit: Unit, inGroup = true): TemplateResult {
+    /**
+     * An up-to-date row with its version, and a mark when a container of it isn't running. As a compose project's own
+     * row while nothing waits it is as tall as the rows that open. Beside waiting rows it keeps their icon's slot empty,
+     * so the names start at one line.
+     */
+    private currentRow(unit: Unit, own = false, slot = false): TemplateResult {
+        const down = unit.containers.some(stopped);
         return html`<div
-            class="row ${inGroup ? "sib" : ""} muted"
+            class="row sib ${own ? "own" : ""} ${down || own ? "" : "muted"}"
             role="button"
             tabindex="0"
             @click=${() => this.moreInfo(unit)}
             @keydown=${this.onKey(unit)}
         >
-            <ha-icon class="ico" icon="mdi:docker"></ha-icon>
-            <div class="info"><div class="name">${unit.name}${this.serviceCount(unit)}</div></div>
+            ${slot ? html`<span class="ico slot"></span>` : nothing}
+            <div class="info">
+                <div class="name">
+                    ${unit.name}${this.serviceCount(unit)}${
+                        down ? html`<span class="pill stopped">${this.text("status.stopped")}</span>` : nothing
+                    }
+                </div>
+            </div>
             <div class="end"><span class="ver">${unit.containers[0].installed}</span></div>
         </div>`;
     }
 
+    /** A waiting row's icon, which tells how its install is going. */
     private statusIcon(status: string): TemplateResult {
         const icons: Record<string, string> = {
             pending: "mdi:docker",
@@ -826,9 +849,7 @@ export class WudQueueCard extends LitElement {
             done: "mdi:check",
             failed: "mdi:alert-circle-outline",
         };
-        // A narrow card hides the row's pill, so the icon carries its text.
-        const label = status === "pending" ? nothing : this.text(`status.${status}`);
-        return html`<ha-icon class="ico ${status}" icon=${icons[status]} title=${label} aria-label=${label}></ha-icon>`;
+        return html`<ha-icon class="ico ${status} ${status === "running" ? "spin" : ""}" icon=${icons[status]}></ha-icon>`;
     }
 
     /** "5 services", or "2/5 services" while they install. Nothing for a row of one container. */
@@ -844,62 +865,11 @@ export class WudQueueCard extends LitElement {
         return html`<span class="count">${label}</span>`;
     }
 
-    /** A section's line with the button that opens it, or shuts it when nothing else could be opened instead. */
-    private switchRow(label: string, target: Section | "none", pill: TemplateResult | typeof nothing = nothing): TemplateResult {
-        const section = target === "pending" ? "pending" : "current";
-        return html`<button
-            class="switch ${section}"
-            aria-expanded=${target === "none" ? "true" : "false"}
-            @click=${() => this.switchTo(target)}
-        >
-            <span class="switch-label"><span class="switch-text" title=${label}>${label}</span>${pill}</span>
-            <span>${this.text(target === "none" ? "common.hide" : "common.show")}</span>
-        </button>`;
-    }
-
-    /** The open section's line, which has nothing to switch to. */
-    private switchLine(label: string, section: Section): TemplateResult {
-        return html`<div class="switch ${section}"><span class="switch-text" title=${label}>${label}</span></div>`;
-    }
-
-    private switchTo(target: Section | "none"): void {
-        this.open = target;
-        this.sliding = true;
-        window.clearTimeout(this.slideTimer);
-        // The slide's end lifts it. Without a slide, as with reduced motion, there is no end to wait for.
-        this.slideTimer = window.setTimeout(() => (this.sliding = false), 1000);
-    }
-
-    private readonly slid = (event: TransitionEvent): void => {
-        if (event.propertyName !== "grid-template-rows" || event.target !== event.currentTarget) {
-            return;
-        }
-        // The other section may still be sliding, as one reversed halfway ends before the one opening beside it.
-        const moving = [...this.renderRoot.querySelectorAll(".fold")].some(
-            (fold) => fold !== event.currentTarget && (fold.getAnimations?.().length ?? 0) > 0,
-        );
-        if (!moving) {
-            window.clearTimeout(this.slideTimer);
-            this.sliding = false;
-        }
-    };
-
     /** Content that slides open and shut. A shut one stays in the page, so the change can be animated. */
     private fold(isOpen: boolean, content: TemplateResult): TemplateResult {
-        return html`<div class="fold ${isOpen ? "open" : ""}" ?inert=${!isOpen} @transitionend=${this.slid}>
+        return html`<div class="fold ${isOpen ? "open" : ""}" ?inert=${!isOpen}>
             <div class="fold-in">${content}</div>
         </div>`;
-    }
-
-    /** On the closed row of waiting updates: whether something is installing or has failed. */
-    private sectionPill(units: Unit[], followed: Map<string, Followed>): TemplateResult | typeof nothing {
-        if (units.some((u) => running(u, followed))) {
-            return html`<span class="pill running">${this.text("status.running")}</span>`;
-        }
-        if (units.some((u) => followed.get(u.key)?.status === "failed")) {
-            return html`<span class="pill failed">${this.text("status.failed")}</span>`;
-        }
-        return nothing;
     }
 
     private async install(event: Event, unit: Unit): Promise<void> {
@@ -956,8 +926,12 @@ export class WudQueueCard extends LitElement {
     /** The queue's one button: update everything waiting, stop the run, try again after a failure, or clear a finished run. */
     private queueAction(queue: Queue, units: Unit[], followed: Map<string, Followed>): TemplateResult | typeof nothing {
         if (queue.state === "running") {
-            return this.actionButton(this.text(queue.stopping ? "common.stopping" : "common.stop"), "mdi:stop", queue.stopping, () =>
-                this.call("stop"),
+            return this.actionButton(
+                this.text(queue.stopping ? "common.stopping" : "common.stop"),
+                "mdi:stop",
+                queue.stopping,
+                () => this.call("stop"),
+                true,
             );
         }
         // A failed run whose containers have all got their updates some other way has nothing to try again, only to put away.
@@ -981,9 +955,15 @@ export class WudQueueCard extends LitElement {
         return nothing;
     }
 
-    /** The text of a wide card, or a round icon on a narrow one, with the text as its tooltip and label. */
-    private actionButton(label: string, icon: string, disabled: boolean, action: () => void): TemplateResult {
-        return html`<button class="action" title=${label} aria-label=${label} ?disabled=${disabled || this.acting} @click=${action}>
+    /** The header's button, which gives up its text for its icon where the text would cut the title short. Stopping the run keeps both. */
+    private actionButton(label: string, icon: string, disabled: boolean, action: () => void, ends = false): TemplateResult {
+        return html`<button
+            class="action ${ends ? "ghost" : ""}"
+            title=${label}
+            aria-label=${label}
+            ?disabled=${disabled || this.acting}
+            @click=${action}
+        >
             <ha-icon icon=${icon}></ha-icon><span>${label}</span>
         </button>`;
     }
@@ -1066,29 +1046,94 @@ export class WudQueueCard extends LitElement {
 
     static get styles(): CSSResultGroup {
         return [
+            lookHeader,
+            lookScroll,
             css`
-                /*
-             * A column, so that with a height of its own, given in the options or by the dashboard's grid, the
-             * title and the section lines keep their place and the open section scrolls in what is left.
-             */
+                /* A column held to its rows: the header and the bottom line stay put and the list scrolls. */
                 ha-card {
-                    /* ha-card's own transition covers every property, so a change in the rows filled would animate. Only a slide does. */
+                    /* ha-card's own transition covers every property, so a change of its height would animate. */
                     transition: none;
                     box-sizing: border-box;
                     display: flex;
                     flex-direction: column;
                     overflow: hidden;
+                    padding: 16px;
                     container-type: inline-size;
-                    --wq-soft: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12);
-                    --wq-track: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                    --wq-info: var(--info-color, #039be5);
+                    --wq-neutral: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                    /* How far a row's hover reaches past its text. */
+                    --wq-tint: 6px;
                 }
 
-                .hd {
-                    flex: none;
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    padding: 12px 12px 0 16px;
+                /* Under 400 px the card's padding is 12 px. The scrollbar is in its middle, which leaves a hover 4 px. */
+                ha-card.narrow {
+                    padding: 12px;
+                    --look-pad: 12px;
+                    --wq-tint: 4px;
+                }
+
+                button {
+                    font: inherit;
+                    color: inherit;
+                    background: none;
+                    border: 0;
+                    padding: 0;
+                    text-align: left;
+                    cursor: pointer;
+                }
+
+                button:focus-visible,
+                .row:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: -2px;
+                }
+
+                .action:focus-visible,
+                .show:focus-visible,
+                .install:focus-visible {
+                    outline-offset: 1px;
+                }
+
+                /* The disc before the title takes the colour of the card's state. Green is for nothing to do. */
+                .hd-icon {
+                    --look-state: var(--success-color, #43a047);
+                }
+
+                .hd-icon.pending,
+                .hd-icon.running {
+                    --look-state: var(--wq-info);
+                }
+
+                .hd-icon.stopped {
+                    --look-state: var(--warning-color, #ffa600);
+                }
+
+                .hd-icon.failed {
+                    --look-state: var(--error-color, #db4437);
+                }
+
+                /* With no title, the status line takes its place beside the icon, at its own size. */
+                .hd-title.hd-status {
+                    font-size: 12px;
+                    line-height: 16px;
+                }
+
+                /* The texts above the list and the line under it keep to one line, cut short with their text as a tooltip. */
+                .hd-sub,
+                .grp-name,
+                .switch-text,
+                .tile-name,
+                .tile-value {
+                    min-width: 0;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
+
+                .message {
+                    margin-top: 8px;
+                    font-size: 13px;
+                    color: var(--secondary-text-color);
                 }
 
                 /* The card's one call to action, so it looks like one on any theme. */
@@ -1097,21 +1142,29 @@ export class WudQueueCard extends LitElement {
                     display: flex;
                     align-items: center;
                     gap: 4px;
-                    white-space: nowrap;
-                    --mdc-icon-size: 18px;
-                    font: inherit;
-                    font-size: 12.5px;
+                    font-size: 12px;
+                    line-height: 18px;
                     font-weight: 500;
                     color: var(--text-primary-color, #fff);
                     background: var(--primary-color);
-                    border: 0;
-                    border-radius: 16px;
+                    border-radius: 999px;
                     padding: 5px 12px;
-                    cursor: pointer;
+                    white-space: nowrap;
+                    --mdc-icon-size: 16px;
                 }
 
                 .action ha-icon {
                     display: none;
+                }
+
+                /* Stopping the run: the error colour says that it ends something. */
+                .action.ghost {
+                    color: var(--primary-text-color);
+                    background: color-mix(in srgb, var(--error-color, #db4437) 15%, transparent);
+                }
+
+                .action.ghost ha-icon {
+                    display: inline-flex;
                 }
 
                 .action:disabled {
@@ -1119,144 +1172,275 @@ export class WudQueueCard extends LitElement {
                     cursor: default;
                 }
 
-                .action:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: 2px;
-                }
-
                 .bar {
                     flex: none;
                     display: flex;
                     gap: 3px;
-                    margin: 8px 16px 0;
+                    margin-top: 8px;
                 }
 
-                /* Waiting and not run: a grey that shows on light and dark themes alike. */
                 .seg {
                     flex: 1 1 0;
                     height: 4px;
                     border-radius: 2px;
-                    background: color-mix(in srgb, var(--secondary-text-color) 35%, transparent);
+                    background-color: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+                    transition: background-color 0.6s ease-out;
                 }
 
                 .seg.running {
-                    background: var(--primary-color);
-                    opacity: 0.6;
+                    background-color: color-mix(in srgb, var(--wq-info) 60%, transparent);
                 }
 
                 .seg.done {
-                    background: var(--success-color, #43a047);
+                    background-color: var(--success-color, #43a047);
                 }
 
                 .seg.failed {
-                    background: var(--error-color, #db4437);
+                    background-color: var(--error-color, #db4437);
                 }
 
-                /* An icon before the title for the card's state, as in updates-card. Green is for nothing to do. */
-                .hd-icon {
+                /* What there is while nothing waits, two tiles side by side. */
+                .tiles {
                     flex: none;
-                    color: var(--success-color, #43a047);
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 8px;
+                    margin-top: 10px;
                 }
 
-                .hd-icon.pending,
-                .hd-icon.running {
-                    color: var(--primary-color);
-                }
-
-                .hd-icon.running {
-                    animation: spin 1.4s linear infinite;
-                }
-
-                .hd-icon.failed {
-                    color: var(--error-color, #db4437);
-                }
-
-                /* A letter's blank side bearing, about 0.083 em in Roboto, grows with the title's size, so the title moves left by
-                   its difference to the 12 px status line's to start where that line's letters do. */
-                .hd-title {
-                    flex: 1 1 auto;
+                .tile {
                     min-width: 0;
-                    margin-left: calc(12px * 0.083 - 0.083em);
-                    font-size: var(--ha-card-header-font-size, 18px);
-                    line-height: 1.4;
+                    padding: 8px 10px;
+                    border-radius: 12px;
+                    background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
                 }
 
-                /* The status line reads the same in every state, in the text colour. The rows show the colours. */
-                .hd-sub {
-                    flex: none;
-                    padding: 0 16px;
+                .tile-name {
                     font-size: 12px;
-                    color: var(--primary-text-color);
-                }
-
-                /* With no title, the status line takes its place beside the icon, at its own size. */
-                .hd-title.hd-status {
-                    font-size: 12px;
-                }
-
-                /* Under the icon, the status line starts where the title does: the header's padding, the icon and the gap. */
-                .hd:has(.hd-icon) + .hd-sub {
-                    padding-left: 50px;
-                }
-
-                .message {
-                    margin-top: var(--wq-spare, 0px);
-                    padding: 4px 16px 14px;
-                    font-size: 12px;
+                    line-height: 16px;
                     color: var(--secondary-text-color);
                 }
 
-                /* The room a whole row leaves over goes above the list, under the status line or the progress bar. */
+                .tile-value {
+                    font-size: 24px;
+                    line-height: 30px;
+                }
+
+                .tile.warns .tile-value {
+                    color: var(--warning-color, #ffa600);
+                }
+
+                /*
+                 * The room above it is a margin, so the scrollbar starts where the first row does. A row's hover reaches
+                 * past its text at both ends: the list makes room for it at its start, and at its end it is the room the
+                 * scrollbar leaves.
+                 */
                 .list {
                     flex: 1 1 auto;
                     min-height: 0;
-                    display: flex;
-                    flex-direction: column;
-                    margin-top: var(--wq-spare, 0px);
-                    padding-top: 6px;
+                    margin-top: 10px;
+                    margin-inline-start: calc(-1 * var(--wq-tint));
+                    padding-inline-start: var(--wq-tint);
                 }
 
-                .list > * {
-                    flex: none;
+                /* Following its content, the list is as tall as its rows, up to the height the config gives it. */
+                .follows > .list {
+                    flex: 0 1 auto;
+                    max-height: var(--wq-list);
                 }
 
-                .list > .fold.open {
-                    flex: 1 1 auto;
+                /* The list's end keeps off the line under it. */
+                .list + .switch {
+                    margin-top: 8px;
+                }
+
+                /* Following its content, the line under the list is at the card's end, whatever a whole row leaves over. */
+                .follows > .list:not(:last-child) {
+                    margin-bottom: 8px;
+                }
+
+                .follows > .list + .switch {
+                    margin-top: auto;
+                }
+
+                /* The card slides to its new height with the fold that changes it. */
+                ha-card.look-sliding {
+                    transition: min-height var(--ha-animation-duration-normal, 250ms) ease;
+                }
+
+                .fold {
+                    display: grid;
+                    grid-template-rows: 0fr;
+                    min-width: 0;
+                    transition: grid-template-rows var(--ha-animation-duration-normal, 250ms) ease;
+                }
+
+                .fold.open {
+                    grid-template-rows: 1fr;
+                }
+
+                /* It clips what slides, so it reaches as far as a row's hover does. */
+                .fold-in {
                     min-height: 0;
+                    overflow: hidden;
+                    margin: 0 calc(-1 * var(--wq-tint));
+                    padding: 0 var(--wq-tint);
                 }
 
-                .scroll {
-                    height: 100%;
-                    box-sizing: border-box;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    padding-bottom: 4px;
+                /* A panel is 10 px from what is before and after it, among the waiting rows and among those that open under them. */
+                :is(.body, .rest) > * + .panel,
+                :is(.body, .rest) > .panel + .plain,
+                .body > * + .fold .rest {
+                    margin-top: 10px;
                 }
 
-                .sliding .scroll {
-                    overflow-y: hidden;
+                .grp-h {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    padding: 6px 0 7px;
+                    font-size: 14px;
+                    line-height: 18px;
+                    font-weight: 600;
                 }
 
-                .row {
+                .grp-name {
+                    flex: 0 1 auto;
+                }
+
+                .grp-h .count {
+                    margin-left: 0;
+                    font-weight: 400;
+                }
+
+                /*
+                 * A compose project is a panel, its name the first line, so what belongs to it is plain to see. The
+                 * paddings leave a lit row 4 px from the panel's bottom edge, and the name as much room under it as above.
+                 */
+                .panel {
+                    padding: 4px calc(var(--wq-tint) + 4px) 2px;
+                    border-radius: 10px;
+                    background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+                }
+
+                .panel:not(:has(.grp-h)) {
+                    padding-top: 1px;
+                }
+
+                /*
+                 * A rule above each waiting row but the first after a panel's name, and above each project's row while
+                 * nothing waits but the first. It is a line of its own, as wide as the row's text, as one drawn by the row
+                 * would bend with its corners.
+                 */
+                .row.unit::before,
+                .group + .group > :is(.sum, .row)::before {
+                    content: "";
+                    position: absolute;
+                    top: 0;
+                    left: var(--wq-tint);
+                    right: var(--wq-tint);
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                .grp-h + .row.unit::before,
+                :is(.body, .rest) > .plain:first-child > .row.unit::before,
+                .panel + .plain > .row.unit::before {
+                    content: none;
+                }
+
+                .row,
+                .sum {
+                    position: relative;
                     display: flex;
                     align-items: center;
                     gap: 10px;
-                    padding: 3px 12px 3px 16px;
+                    width: calc(100% + 2 * var(--wq-tint));
+                    box-sizing: border-box;
+                    margin: 0 calc(-1 * var(--wq-tint));
+                    /* A pixel more above than under, as the lit area is: what the row holds is in the lit area's middle. */
+                    padding: 3px var(--wq-tint) 2px;
+                    border-radius: 8px;
                     min-height: 40px;
                     cursor: pointer;
                 }
 
-                .ico {
-                    flex: 0 0 28px;
-                    --mdc-icon-size: 20px;
+                /*
+                 * What lights on hover is drawn inside the row. It reaches 4 px past the row's text at its start, and at
+                 * its end stops 2 px short of the row, so it stays off the scrollbar. It is 2 px off the rule above the
+                 * row and the one under it.
+                 */
+                .row {
+                    /* Keeps the lit area behind the row's own content and in front of what is behind the row. */
+                    isolation: isolate;
+                }
+
+                .row::after {
+                    content: "";
+                    position: absolute;
+                    inset: 3px 2px 2px calc(var(--wq-tint) - 4px);
+                    z-index: -1;
+                    border-radius: 8px;
+                }
+
+                .sum,
+                .row.own {
+                    min-height: 44px;
+                }
+
+                /* A row outside a panel is as far in as a panel's rows, so every icon, name, version and button is in one column. */
+                .plain {
+                    padding: 0 calc(var(--wq-tint) + 4px);
+                }
+
+                /* The button's place, kept by a row without one. */
+                .row.unit > .end {
+                    width: 32px;
+                }
+
+                /*
+                 * A fold's chevron at a row's end stands where the row's content ends, as the row's start does. The
+                 * arrow is narrower than its 20 px icon, so the icon is in a box that shows 15 px of it: pointing right
+                 * the arrow ends 2 px short of the box's end, pointing down at it. The box clips, so the icon's corners
+                 * reach nowhere as it turns, and nothing scrolls sideways for them.
+                 */
+                .chev-end {
+                    flex: none;
+                    width: 15px;
+                    height: 20px;
+                    overflow: hidden;
+                }
+
+                .chev-end > .chev {
                     display: flex;
-                    justify-content: center;
+                    width: 20px;
+                }
+
+                /* Points right while its fold is shut and turns down as it opens. */
+                .chev {
+                    flex: none;
+                    --mdc-icon-size: 20px;
+                    color: var(--secondary-text-color);
+                    transition: transform var(--ha-animation-duration-normal, 250ms) ease;
+                }
+
+                .sum[aria-expanded="true"] .chev {
+                    transform: rotate(90deg);
+                }
+
+                /* An opened project's panel keeps off the rule of the project after it. */
+                .sum ~ .fold .panel {
+                    margin-bottom: 8px;
+                }
+
+                .ico {
+                    flex: none;
+                    display: flex;
+                    --mdc-icon-size: 20px;
                     color: var(--secondary-text-color);
                 }
 
                 .ico.running {
-                    color: var(--primary-color);
-                    animation: spin 1.4s linear infinite;
+                    color: var(--wq-info);
                 }
 
                 .ico.done {
@@ -1267,37 +1451,46 @@ export class WudQueueCard extends LitElement {
                     color: var(--error-color, #db4437);
                 }
 
-                @keyframes spin {
-                    to {
-                        transform: rotate(360deg);
-                    }
+                /*
+                 * A row in a panel, or as far in as one, is clear of the scrollbar already, so its lit area reaches as
+                 * far at its end as at its start and is as far from the panel's edge on both sides.
+                 */
+                .panel > .row::after,
+                .plain > .row::after {
+                    right: calc(var(--wq-tint) - 4px);
+                }
+
+                .ico.slot {
+                    width: 20px;
                 }
 
                 .info {
                     flex: 1 1 auto;
                     min-width: 0;
+                    display: block;
                 }
 
                 /* Names and versions wrap rather than being cut, digests and long build tags included. */
                 .name,
-                .sub,
                 .ver {
+                    display: block;
                     line-height: 1.3;
                     overflow-wrap: anywhere;
                 }
 
+                /* The name with its count and its status, which go to a new line, from its start, when they don't fit. */
                 .name {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: center;
+                    gap: 2px 6px;
                     font-size: 14px;
-                }
-
-                .sub {
-                    font-size: 11.5px;
-                    color: var(--secondary-text-color);
                 }
 
                 .ver {
                     font-family: var(--ha-font-family-code, ui-monospace, monospace);
-                    font-size: 11.5px;
+                    font-size: 12px;
+                    color: var(--secondary-text-color);
                 }
 
                 .ver .new {
@@ -1305,14 +1498,38 @@ export class WudQueueCard extends LitElement {
                     font-weight: 500;
                 }
 
-                /* Never squeezed below its pill or button. A long version wraps within its half of the row instead. */
                 .end {
                     flex: none;
                     max-width: 50%;
-                    text-align: right;
                     display: flex;
                     align-items: center;
+                    justify-content: flex-end;
+                    gap: 6px;
                     color: var(--secondary-text-color);
+                }
+
+                /* A project's row while nothing waits: its counts are at its end, and go under its name where they don't fit beside it. */
+                .sum {
+                    flex-wrap: wrap;
+                    row-gap: 0;
+                }
+
+                .sum .info {
+                    flex: 1 0 auto;
+                    max-width: 100%;
+                }
+
+                .sum .end {
+                    max-width: 100%;
+                    margin-left: auto;
+                    flex-wrap: wrap;
+                    gap: 0 8px;
+                    font-size: 12px;
+                    white-space: nowrap;
+                }
+
+                .away {
+                    color: var(--warning-color, #ffa600);
                 }
 
                 .muted {
@@ -1320,29 +1537,30 @@ export class WudQueueCard extends LitElement {
                 }
 
                 .count {
-                    font-size: 11px;
+                    display: inline-block;
+                    font-size: 12px;
+                    line-height: 18px;
                     color: var(--secondary-text-color);
-                    background: var(--wq-track);
-                    border-radius: 8px;
-                    padding: 0 6px;
+                    background: var(--wq-neutral);
+                    border-radius: 999px;
+                    padding: 0 8px;
                     margin-left: 6px;
-                    vertical-align: 1px;
                     white-space: nowrap;
                 }
 
+                .name > .count,
+                .name > .pill {
+                    margin-left: 0;
+                }
+
                 .install {
-                    flex: none;
-                    width: 30px;
-                    height: 30px;
+                    width: 32px;
+                    height: 32px;
                     border-radius: 50%;
-                    border: 0;
-                    padding: 0;
-                    background: color-mix(in srgb, var(--primary-color) 30%, transparent);
-                    color: var(--primary-text-color);
+                    color: var(--secondary-text-color);
                     display: grid;
                     place-items: center;
-                    cursor: pointer;
-                    --mdc-icon-size: 17px;
+                    --mdc-icon-size: 20px;
                 }
 
                 .install:disabled {
@@ -1350,390 +1568,223 @@ export class WudQueueCard extends LitElement {
                     cursor: default;
                 }
 
-                /* Inside its edges, so the scrolling section doesn't clip it at the card's sides. */
-                .row:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: -2px;
-                }
-
-                .install:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: 2px;
-                }
-
-                /* Inside the line, as the card clips what is drawn outside it and the line is as wide as the card. */
-                .switch:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: -2px;
-                }
-
                 .pill {
-                    font-size: 11px;
-                    font-weight: 500;
-                    border-radius: 10px;
-                    padding: 1px 8px;
+                    display: inline-flex;
+                    align-items: center;
+                    font-size: 12px;
+                    line-height: 18px;
+                    border-radius: 999px;
+                    padding: 0 8px;
                     white-space: nowrap;
-                }
-
-                .pill.running {
-                    background: var(--wq-soft);
-                    color: var(--primary-color);
-                }
-
-                .pill.manual,
-                .pill.queued,
-                .pill.not_run {
-                    background: var(--wq-track);
+                    background: var(--wq-neutral);
                     color: var(--secondary-text-color);
                 }
 
+                .pill.running {
+                    background: color-mix(in srgb, var(--wq-info) 15%, transparent);
+                    color: var(--wq-info);
+                }
+
                 .pill.done {
-                    background: rgba(var(--rgb-success-color, 67, 160, 71), 0.12);
+                    background: color-mix(in srgb, var(--success-color, #43a047) 15%, transparent);
                     color: var(--success-color, #43a047);
                 }
 
                 .pill.failed {
-                    background: rgba(var(--rgb-error-color, 219, 68, 55), 0.1);
+                    background: color-mix(in srgb, var(--error-color, #db4437) 15%, transparent);
                     color: var(--error-color, #db4437);
                 }
 
+                .pill.stopped {
+                    background: color-mix(in srgb, var(--warning-color, #ffa600) 15%, transparent);
+                    color: var(--warning-color, #ffa600);
+                }
+
+                .spin {
+                    animation: spin 1.4s linear infinite;
+                }
+
+                @keyframes spin {
+                    to {
+                        transform: rotate(360deg);
+                    }
+                }
+
+                /* A notice belongs to the row above it: it keeps off that row's hover and is as wide as it. */
                 .errline {
-                    margin: 0 12px 6px 54px;
+                    margin: 2px -4px;
                     padding: 6px 9px;
                     border-radius: 8px;
                     font-size: 12px;
                     color: var(--error-color, #db4437);
-                    background: rgba(var(--rgb-error-color, 219, 68, 55), 0.1);
+                    background: color-mix(in srgb, var(--error-color, #db4437) 10%, transparent);
                 }
 
-                /* A compose project with several rows: a small label, then its rows along a guide line. */
-                .proj {
-                    margin-top: 2px;
-                }
-
-                .row.proj-head {
-                    min-height: 30px;
-                    cursor: default;
-                }
-
-                .proj-body {
-                    margin-left: 29px;
-                    border-left: 2px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-                }
-
-                .proj-body .row {
-                    padding-left: 10px;
-                }
-
-                .proj-body .errline {
-                    margin-left: 48px;
-                }
-
-                .row.sib,
-                .current .row,
-                .current .row.proj-head {
-                    min-height: 26px;
-                    padding-top: 1px;
-                    padding-bottom: 1px;
+                /* As the last thing a panel shows, a notice is as far from its end as from its sides. */
+                .panel > .errline:last-child {
+                    margin-bottom: 0;
                 }
 
                 /* A thin row that can't fit its name and version side by side puts the version under the name. */
-                .row.sib,
-                .current .row:not(.proj-head) {
+                .row.sib {
+                    min-height: 26px;
+                    padding-top: 2px;
+                    padding-bottom: 1px;
                     flex-wrap: wrap;
                     row-gap: 0;
                 }
 
-                .row.sib .info,
-                .current .row .info {
+                .row.sib.own {
+                    min-height: 44px;
+                }
+
+                /*
+                 * A pill on the name's line keeps 3 px off the lit row's edges, also where the line wraps. So a row with
+                 * its versions under the name is taller than one with them beside it, and so is a thin row with a pill.
+                 */
+                ha-card:not(.beside) .row.unit {
+                    padding-top: 6px;
+                    padding-bottom: 5px;
+                }
+
+                .row.sib:not(.own):has(.pill, .count) {
+                    min-height: 30px;
+                    padding-top: 6px;
+                    padding-bottom: 5px;
+                }
+
+                .row.sib:not(.own) .name {
+                    font-size: 13px;
+                }
+
+                .row.sib .info {
                     flex: 1 0 auto;
                     max-width: 100%;
                 }
 
-                .row.sib .end,
-                .current .row .end {
+                .row.sib .end {
                     margin-left: auto;
                     max-width: 100%;
                 }
 
-                .row.sib .ico,
-                .current .ico {
-                    --mdc-icon-size: 16px;
-                }
-
-                .row.sib .name,
-                .current .name {
-                    font-size: 13px;
-                }
-
-                .fold {
-                    display: grid;
-                    grid-template-rows: 0fr;
-                    transition: grid-template-rows var(--ha-animation-duration-normal, 250ms) ease;
-                }
-
-                .fold.open {
-                    grid-template-rows: 1fr;
-                }
-
-                .fold-in {
-                    min-height: 0;
-                    overflow: hidden;
-                }
-
                 .switch {
-                    box-sizing: border-box;
-                    width: 100%;
-                    font: inherit;
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                    background: none;
-                    border: 0;
-                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-                    padding: 9px 16px;
+                    flex: none;
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
                     gap: 8px;
-                    text-align: left;
-                }
-
-                /* A narrow card gives the rows the room its indents would take. */
-                @container (max-width: 300px) {
-                    .hd,
-                    .row {
-                        padding-left: 10px;
-                        gap: 8px;
-                    }
-
-                    .hd-sub,
-                    .message,
-                    .switch {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                    }
-
-                    .hd:has(.hd-icon) + .hd-sub {
-                        padding-left: 42px;
-                    }
-
-                    .proj-body {
-                        margin-left: 22px;
-                    }
-
-                    .proj-body .row {
-                        padding-left: 6px;
-                    }
-
-                    .errline,
-                    .proj-body .errline {
-                        margin-left: 10px;
-                    }
-
-                    /* A waiting row's versions take a line of their own across the row, under its icon too. */
-                    .row.unit {
-                        display: grid;
-                        grid-template-columns: 28px minmax(0, 1fr) auto;
-                        row-gap: 2px;
-                    }
-
-                    .row.unit .info {
-                        display: contents;
-                    }
-
-                    .row.unit .name {
-                        grid-column: 2;
-                    }
-
-                    .row.unit .sub {
-                        grid-column: 1 / -1;
-                        grid-row: 2;
-                    }
-
-                    /* A row's pill would take half of it, so its icon says the same instead. */
-                    .row .end:has(> .pill) {
-                        display: none;
-                    }
-
-                    .action {
-                        width: 32px;
-                        height: 32px;
-                        padding: 0;
-                        border-radius: 50%;
-                        justify-content: center;
-                    }
-
-                    .action ha-icon {
-                        display: inline-flex;
-                    }
-
-                    .action span {
-                        display: none;
-                    }
-                }
-
-                button.switch {
-                    cursor: pointer;
-                }
-
-                .switch-label {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    min-width: 0;
-                }
-
-                /* Held to a height, the texts above the open section keep to one line, cut short with their text as a tooltip. */
-                .held .hd-title,
-                .held .hd-sub,
-                .held .switch-text {
-                    min-width: 0;
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
-
-                .held .switch-label .pill {
-                    flex: none;
-                }
-
-                /* Held, the open section scrolls, so its scrollbar and, as the card's last part, its end keep off the card's edges. */
-                .held .list > .fold.open {
-                    margin-right: 4px;
-                }
-
-                .held .list > .fold.open:last-child {
-                    margin-bottom: 8px;
-                }
-
-                /* Its rows are measured the same whether it scrolls or not. */
-                .held .scroll {
-                    scrollbar-gutter: stable;
-                }
-
-                .held .list > .fold.open:last-child .scroll {
-                    padding-bottom: 0;
-                }
-
-                /* Held and shut, the room under the line goes to the check and its lines instead of the list. */
-                .held .list.shut {
-                    flex: none;
-                }
-
-                /* With more lines than fit, it scrolls from its top. The lists are shut, so it is the card's only scroller. */
-                .idle {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: safe center;
-                    gap: 4px;
-                    margin-right: 4px;
-                    padding: 0 12px 12px 16px;
+                    width: 100%;
+                    box-sizing: border-box;
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                    padding-top: 9px;
+                    font-size: 12px;
+                    line-height: 18px;
                     color: var(--secondary-text-color);
                 }
 
-                .idle-icon {
-                    --mdc-icon-size: 64px;
-                    flex: none;
-                    margin-bottom: 4px;
-                    color: var(--success-color, #43a047);
-                    opacity: 0.5;
+                /* While nothing waits, the line of those up to date is above the list. */
+                .switch.quiet {
+                    margin-top: 10px;
                 }
 
-                /* When the room fits it with its lines. Its size and the room under it add up to LARGE_CHECK_PX. */
-                .idle-icon.large {
-                    --mdc-icon-size: 100px;
-                    margin-bottom: 20px;
+                /* Where the button's text would cut the title short, as measured, the button is only its icon. */
+                .tight .action {
+                    width: 32px;
+                    height: 32px;
+                    padding: 0;
+                    border-radius: 50%;
+                    justify-content: center;
+                    --mdc-icon-size: 20px;
                 }
 
-                /* Each line is centred on its own, under the check. */
-                .idle-lines {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    gap: 4px;
-                    min-width: 0;
-                    max-width: 100%;
+                .tight .action ha-icon {
+                    display: inline-flex;
                 }
 
-                /* A line wraps rather than cut short, as the room scrolls when they don't fit, its icon centred on its text. */
-                .idle-line {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    max-width: 100%;
-                    font-size: 12px;
-                    line-height: 16px;
-                    --mdc-icon-size: 16px;
-                }
-
-                .idle-line ha-icon {
-                    flex: none;
-                }
-
-                .idle-line span {
-                    min-width: 0;
-                    overflow-wrap: anywhere;
-                }
-
-                /* The rows the card fills, and the spare room above the list, change along with a slide, not on ha-card's own timing. */
-                ha-card.sliding {
-                    transition: min-height var(--ha-animation-duration-normal, 250ms) ease;
-                }
-
-                ha-card.sliding > .list {
-                    transition: margin var(--ha-animation-duration-normal, 250ms) ease;
+                .tight .action span {
+                    display: none;
                 }
 
                 /*
-                 * A waiting row's versions go beside its name, next to the button, when every waiting row's fit there, as
-                 * measured, on one line. Its name wraps between words only, as its longest word was measured to fit. A narrow
-                 * card keeps its own layout.
+                 * A waiting row's versions go beside its name when every waiting row's fit there, as measured, on one
+                 * line. Its name wraps between words only, as its longest word was measured to fit.
                  */
-                @container (width > 300px) {
-                    .beside .row.unit > .info {
-                        display: flex;
-                        align-items: baseline;
-                        justify-content: space-between;
-                        gap: 16px;
+                .beside .row.unit > .info {
+                    display: flex;
+                    align-items: baseline;
+                    justify-content: space-between;
+                    gap: 16px;
+                }
+
+                .beside .row.unit > .info > .name {
+                    overflow-wrap: break-word;
+                }
+
+                .beside .row.unit > .info > .ver {
+                    flex: none;
+                    white-space: nowrap;
+                    text-align: end;
+                }
+
+                /*
+                 * An up-to-date row beside waiting ones keeps a button's 32 px and the gap free, as they do, so every version
+                 * ends at the same line.
+                 */
+                .beside .row.sib:has(.slot) {
+                    padding-right: calc(var(--wq-tint) + 42px);
+                }
+
+                /* Measuring: each name at its longest word, never broken inside one, beside its whole version. */
+                .measuring .row.unit > .info > .name {
+                    flex: none;
+                    width: min-content;
+                    overflow-wrap: normal;
+                }
+
+                /* A touch leaves nothing lit, and nothing lights in the primary colour, which is for what is chosen. */
+                @media (hover: hover) {
+                    /* A row opens its entity. */
+                    .row:hover::after {
+                        background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
                     }
 
-                    .beside .row.unit > .info > .name {
-                        overflow-wrap: break-word;
+                    .sum:hover .chev,
+                    .show:hover {
+                        color: var(--primary-text-color);
                     }
 
-                    .beside .row.unit > .info > .ver {
-                        flex: none;
-                        white-space: nowrap;
-                        text-align: end;
+                    /*
+                     * A click of its own on a row that is lit already, so its disc is a tint on the row's: 28 px inside
+                     * the button's 32, which keeps it off the lit row's edges.
+                     */
+                    .install:not(:disabled):hover {
+                        color: var(--primary-text-color);
+                        background: radial-gradient(
+                            closest-side,
+                            color-mix(in srgb, var(--secondary-text-color) 24%, transparent) calc(100% - 2.5px),
+                            transparent calc(100% - 2px)
+                        );
                     }
 
-                    /* Up-to-date siblings line their version up with the waiting rows', left of the buttons. */
-                    .beside .pending .row.sib .end {
-                        margin-right: 40px;
+                    .action.ghost:not(:disabled):hover {
+                        filter: none;
+                        background: color-mix(in srgb, var(--error-color, #db4437) 26%, transparent);
                     }
 
-                    /* Measuring: each name at its longest word, never broken inside one, beside its whole version. */
-                    .measuring .row.unit > .info > .name {
-                        flex: none;
-                        width: min-content;
-                        overflow-wrap: normal;
+                    .action:not(:disabled):hover {
+                        filter: brightness(1.1);
                     }
                 }
 
                 @media (prefers-reduced-motion: reduce) {
-                    .hd-icon.running,
-                    .ico.running {
+                    .spin {
                         animation: none;
                     }
 
                     .fold,
-                    ha-card.sliding,
-                    ha-card.sliding > .list {
+                    .chev,
+                    .seg,
+                    ha-card.look-sliding {
                         transition: none;
                     }
                 }

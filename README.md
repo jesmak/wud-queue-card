@@ -16,7 +16,7 @@ button on each row, and a queue that installs them one at a time with the WUD Qu
 
 A custom card for the containers [What's Up Docker](https://github.com/getwud/wud) (WUD) watches. It lists the
 updates waiting, each with its installed and new version and a button that installs it, and the containers that are
-already up to date. Only one of the two lists is open at a time, and the other folds into a single line that opens it.
+already up to date, which open under them from a single line.
 
 Containers are grouped by their compose project. Services of one project that run the same image, such as five
 workers built on one Node image, are a single row and are installed together, so their lines in the compose file stay
@@ -77,49 +77,61 @@ version only at its next scheduled watch, and until then the card shows an insta
 
 ## Options
 
-| Name               | Type   | Description                                                                                                                                                                                                                                                                           | Default                                                                         |
-| ------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `type`             | string | `custom:wud-queue-card`                                                                                                                                                                                                                                                               | required                                                                        |
-| `title`            | string | Shown at the top of the card. Set empty (`""`), the card has none, and its status line takes the title's place beside the icon                                                                                                                                                        | Docker containers, translated                                                   |
-| `device`           | string | The id of a WUD device, whose update entities the card shows                                                                                                                                                                                                                          | every WUD update entity                                                         |
-| `entities`         | list   | The update entities to show, instead of the card finding them                                                                                                                                                                                                                         | found by the card                                                               |
-| `exclude`          | list   | Update entities never shown, whether found or listed                                                                                                                                                                                                                                  |                                                                                 |
-| `manual`           | list   | Update entities whose updates are made by hand. Their rows show the update with no install button, and the queue's Update all leaves them out                                                                                                                                         |                                                                                 |
-| `height_mode`      | string | How tall the card is. `auto` fits its content, `fixed` keeps it at `height`, `max` lets it grow up to `max_height`. In `fixed` and `max` the open list scrolls. A height in grid rows, set in the layout tab of a sections view, is used instead                                      | `fixed` when `height` is set, `max` when only `max_height` is, otherwise `auto` |
-| `height`           | number | The card's height in pixels, for `fixed`                                                                                                                                                                                                                                              |                                                                                 |
-| `max_height`       | number | The card's greatest height in pixels, for `max`                                                                                                                                                                                                                                       |                                                                                 |
-| `row_step`         | string | How the card rounds its height on automatic rows in a sections view, with `height_mode` at `auto` or `max`. `full` ends it on whole rows, `half` on half rows, which saves up to half a row but can leave the cards under it half a row off the rows of the sections beside it        | `full`                                                                          |
-| `scroll_indicator` | string | How the open list, or the lines under the check when nothing is waiting, show that there are more when they scroll in a card held to a height. `both` fades the edges where they run on and shows a thin scrollbar, `fade` only fades the edges, `scrollbar` only shows the scrollbar | `both`                                                                          |
+| Name         | Type   | Description                                                                                                                                                                                 | Default                       |
+| ------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `type`       | string | `custom:wud-queue-card`                                                                                                                                                                     | required                      |
+| `title`      | string | Shown at the top of the card. Set empty (`""`), the card has none, and its status line takes the title's place beside the icon                                                              | Docker containers, translated |
+| `device`     | string | The id of a WUD device, whose update entities the card shows                                                                                                                                | every WUD update entity       |
+| `entities`   | list   | The update entities to show, instead of the card finding them                                                                                                                               | found by the card             |
+| `exclude`    | list   | Update entities never shown, whether found or listed                                                                                                                                        |                               |
+| `manual`     | list   | Update entities whose updates are made by hand. Their rows show the update with no install button, and the queue's Update all leaves them out                                               |                               |
+| `when_quiet` | string | What the card shows while nothing is waiting. `groups` is a row for each compose project, `tiles` is four tiles of what there is over a line that opens the list, `line` is that line alone | `groups`                      |
+| `list_rows`  | number | The list's greatest height in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes)). A longer list scrolls                                      | `4`                           |
 
-Every option is in the visual editor, except `height_mode`, `height` and `max_height`, which are set in YAML. In a
-sections view the layout tab sets the card's height. They are for where there is no layout tab, such as a masonry or
-panel view, or a stack or other card the card is inside, even in a sections view. Without `device` or `entities`, the card shows every update entity WUD has
+These are set in YAML only.
+
+| Name             | Type    | Description                                                                                                                                                                                    | Default |
+| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `rows`           | number  | Holds the card to this many rows of a sections view, 5 or more, where there is no layout tab to do it, such as a masonry or panel view or a stack. Rows set in the layout tab are used instead |         |
+| `height`         | number  | Holds the card to this many pixels instead, 312 or more, for a dashboard fitted by the pixel. `rows` is used instead when both are set                                                         |         |
+| `hide_scrollbar` | boolean | Hides the list's scrollbar. The list still fades at the edge where it runs on                                                                                                                  | `false` |
+
+Without `device` or `entities`, the card shows every update entity WUD has
 made, from all its watchers. WUD makes a device per watcher, so `device` limits the card to one Docker host. The
 visual editor picks the device by its name and stores its id.
 
 ## What it shows
 
 Under the title, one line tells what is going on. It names the container being updated or the one that failed, or
-says that updates are available or that everything is up to date. Then come the two lists.
+says that the queue was stopped, how many are waiting for an update, that a container isn't running, or that
+everything is up to date. Then comes
+the list.
 
 - **Waiting for an update.** One row per container, or per group of services that run the same image and are headed
   for the same version, with its installed and new version and an install button. Services on different tags of
-  one image, such as two PostgreSQL versions, are rows of their own. A compose project with several rows shows its name with a guide line down
-  its rows, and its up-to-date services as thin rows among them, so the whole project is in view. Rows are in the
-  order they would best be installed, WUD's own last.
-- **Up to date.** The rest, grouped the same way, with their versions.
+  one image, such as two PostgreSQL versions, are rows of their own. A compose project with several rows is a panel
+  with its name, and its up-to-date services are thin rows among the others, so the whole project is in view. Rows
+  are in the order they would best be installed, WUD's own last.
+- **Up to date.** The rest, grouped the same way, with their versions. A line under the list tells how many there are
+  and opens them under the waiting rows.
+
+A container that isn't running says so on its row, and while nothing else is going on, the status line and the icon
+before the title warn of it.
 
 Each WUD watcher is a Docker host of its own, and its projects are kept apart from the other hosts' even when they
 share a name. When the card shows several watchers, each project's name is followed by its watcher's.
 
-When nothing is waiting, the card is just the title, with a check before it, and a line that opens the up-to-date list. When the first update
-comes in, the waiting list opens by itself, even if the up-to-date list was open.
+When nothing is waiting, `when_quiet` chooses what the card shows. By default each compose project has a row, and one
+with several rows opens to them. With `tiles` the card shows how many containers and compose projects there are, how
+many containers aren't running, and the age of the oldest installed image, over a line that opens the list. With
+`line` it is that line alone.
 
 The icon before the title tells the card's state at a glance, in the theme's colours. It is a check while nothing
-waits, an arrow while updates do, a spinning one while something installs, and a red alert after an install that failed.
+waits, a warning while a container isn't running, an arrow while updates wait, a spinning one while something
+installs, and a red alert after an install that failed.
 
-<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/all-current-light.png#gh-light-mode-only" width="490" alt="A card with all containers up to date, folded into a single line">
-<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/all-current-dark.png#gh-dark-mode-only" width="490" alt="A card with all containers up to date, folded into a single line">
+<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/all-current-light.png#gh-light-mode-only" width="490" alt="A card with all containers up to date, a row for each compose project">
+<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/all-current-dark.png#gh-dark-mode-only" width="490" alt="A card with all containers up to date, a row for each compose project">
 
 Clicking a row, or pressing Enter on it, opens its update entity's dialog.
 
@@ -140,8 +152,8 @@ The row shows its progress while the card is open:
   the details. The install button comes back, so the row can be tried again. A row that gets its new version some
   other way meanwhile shows as updated after all.
 
-An updated row stays in the waiting list for ten minutes, or until an even newer version comes out, and then moves
-to the up-to-date list. The card remembers only the installs it started, and only until the page is reloaded. An
+An updated row stays among the waiting rows for ten minutes, or until an even newer version comes out, and then moves
+to the up-to-date ones. The card remembers only the installs it started, and only until the page is reloaded. An
 install started elsewhere, such as from Home Assistant's own update dialog, shows as updating while WUD runs it, but
 its outcome isn't followed.
 
@@ -171,30 +183,44 @@ The queue's own README tells how it decides an install failed, and what its even
 
 ## Sizes
 
-In a sections view the card takes 12 columns by default and at least 9, and grows as tall as its open list. On
-automatic rows it ends on whole rows, so the cards under it stay on the rows, and any room left over goes under the
-status line, or under the progress bar while the queue has one. With `row_step: half` it ends on half rows instead. With
-`max_height`, it grows the same way up to that height rounded down to its rows, so it stays on the rows when it reaches
-it too.
+In a sections view the card takes 12 columns by default and at least 9. Below 400 pixels its padding is smaller.
 
-On a narrow card a waiting row's versions take a line of their own, and a row's status shows only as its icon, with
-the status as the icon's tooltip. Wider, a waiting row's versions sit beside its name, next to the install button,
-whenever every waiting row's name and versions fit side by side on one line, and under the name otherwise.
+The card's height follows its content, as long as nothing holds it. With updates waiting, the list grows to
+`list_rows` rows of a sections view, four by default, and scrolls from there on. In a sections view the card always
+ends on a whole row.
+
+The card is held to a height by rows set in the layout tab of a sections view, five at least, or by `rows` where there
+is no layout tab. Then it is that tall whatever it shows, and the list has the room the rest leaves. Outside a sections
+view a row is 56 pixels with 8 pixels between two, so five rows are 312 pixels.
+
+The header, the status line, the progress bar and the line of those up to date stay in view, and the list scrolls
+between them.
+
+A waiting row's versions sit beside its name, next to the install button, whenever every waiting row's name and
+versions fit side by side on one line, and under the name otherwise.
 
 <img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/narrow-light.png#gh-light-mode-only" width="250" alt="The queue on a narrow card, a group of services updating with its spinning icon and its long versions on a line of their own under its name">
 <img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/narrow-dark.png#gh-dark-mode-only" width="250" alt="The queue on a narrow card, a group of services updating with its spinning icon and its long versions on a line of their own under its name">
 
-Set `height`, or `max_height` for a card that grows only up to it, so that a long list doesn't make the card taller
-than the rest of the dashboard. The title, the status line, the progress bar and the section lines stay where they are, and the open
-list scrolls in what is left. The same happens when the card's rows are set in a sections view. The title, the status line and
-the section lines then keep to one line each, cut short with their whole text as a tooltip. The card never gets lower
-than those, the progress bar and the first waiting row with its compose project's name need, at any width its columns
-allow. Held this way, the open list keeps off the card's right edge, and off its bottom edge when nothing comes after
-it.
+## Upgrading from 1.x
 
-With `height` or rows set and nothing waiting, while the up-to-date list is shut, the room under its line shows a check, how
-many containers and compose projects there are, per Docker host when there are several, the oldest installed image
-and when it was built, and how many containers aren't running, when any.
+A card with `height_mode`, `max_height`, `row_step` or `scroll_indicator` shows an error that names them until they are
+removed.
+
+- **`height_mode: max` with `max_height`** becomes `list_rows`, the list's greatest height in rows of 64 pixels. The
+  card still follows its content.
+- **`height_mode: fixed` with `height`** keeps its `height`, from 312 pixels up, once `height_mode` is removed. Rows in
+  the layout tab of a sections view, or `rows` elsewhere, do the same in whole rows, where a row is 64 pixels less the
+  last one's 8. A card that had `height: 440` is as tall with `rows: 7`.
+- **`row_step`** has nothing in its place. The card ends on whole rows.
+- **`scroll_indicator: fade`** becomes `hide_scrollbar: true`. The other two values have nothing in their place, as the
+  list now always fades its edge and shows its scrollbar.
+
+The waiting rows and the up-to-date ones are one list now. The waiting rows always show, and the up-to-date ones open
+under them.
+
+With nothing waiting, the card no longer shows a large check. Each compose project has a row of its own instead.
+`when_quiet: tiles` shows the numbers the check had under it, and `when_quiet: line` the single line.
 
 ## Examples
 
@@ -256,22 +282,22 @@ npm run check
 `npm run check` typechecks, lints, checks formatting, runs the tests and builds `dist/wud-queue-card.js`, which is
 the file the Marketplace installs and is committed to the repository.
 
-| Path                       | What it contains                                                              |
-| -------------------------- | ----------------------------------------------------------------------------- |
-| `src/wud-queue-card.ts`    | The card itself                                                               |
-| `src/editor.ts`            | The visual editor                                                             |
-| `src/containers.ts`        | Reading WUD's update entities, grouping them, and following installs          |
-| `src/types.ts`             | The card's options and the shapes of what it shows                            |
-| `src/const.ts`             | The timings for following an install                                          |
-| `src/hass.ts`              | The few Home Assistant types the card needs                                   |
-| `src/height.ts`            | The height mode, shared with the author's other cards                         |
-| `src/rows.ts`              | Rounding to the rows of a sections view, shared with the author's other cards |
-| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards        |
-| `src/localize/localize.ts` | Finding the viewer's language and its texts                                   |
-| `scripts/build.mjs`        | The esbuild build                                                             |
-| `src/localize/languages/`  | The card's texts, one JSON file per language                                  |
-| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                      |
-| `tests/`                   | Tests, run with vitest                                                        |
+| Path                       | What it contains                                                               |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| `src/wud-queue-card.ts`    | The card itself                                                                |
+| `src/editor.ts`            | The visual editor                                                              |
+| `src/containers.ts`        | Reading WUD's update entities, grouping them, and following installs           |
+| `src/types.ts`             | The card's options and the shapes of what it shows                             |
+| `src/const.ts`             | The timings for following an install                                           |
+| `src/hass.ts`              | The few Home Assistant types the card needs                                    |
+| `src/list-size.ts`         | The card's and its list's height, shared with the author's other cards         |
+| `src/look.ts`              | The header and the scrolling list's look, shared with the author's other cards |
+| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards         |
+| `src/localize/localize.ts` | Finding the viewer's language and its texts                                    |
+| `scripts/build.mjs`        | The esbuild build                                                              |
+| `src/localize/languages/`  | The card's texts, one JSON file per language                                   |
+| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                       |
+| `tests/`                   | Tests, run with vitest                                                         |
 
 ## Contributing
 
