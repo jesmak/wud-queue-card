@@ -2641,7 +2641,9 @@ var WudQueueCard = class extends i4 {
                     margin-left: 0;
                 }
 
+                /* Out by 2 px, which leaves its 28 px hover disc 4 px from the lit row's end, as the text is from its start. */
                 .install {
+                    margin-right: -2px;
                     width: 32px;
                     height: 32px;
                     border-radius: 50%;
