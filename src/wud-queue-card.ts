@@ -695,9 +695,9 @@ export class WudQueueCard extends LitElement {
         return down > 0 ? this.count("not_running", down) : this.text("common.all_current");
     }
 
-    /** Whether the title is set empty, so the status line takes its place in the header. */
+    /** Whether the title is set empty or to spaces, the one way to have none in the editor, so the status line takes its place. */
     private untitled(): boolean {
-        return this.config?.title === "";
+        return this.config?.title?.trim() === "";
     }
 
     /** A project with something to install: a panel with its name when it has several rows, then the rows. */
