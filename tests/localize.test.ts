@@ -31,6 +31,25 @@ describe("languages", () => {
         expect(keys(language(code)).sort()).toEqual(keys(language("en")).sort());
     });
 
+    it("have every key the code names", () => {
+        const english = keys(language("en"));
+        const source = join(process.cwd(), "src");
+        const named = readdirSync(source)
+            .filter((file) => file.endsWith(".ts"))
+            .flatMap((file) => [
+                ...readFileSync(join(source, file), "utf8").matchAll(/"((?:common|editor|error|status|tile)\.[a-z_0-9]+)"/g),
+            ])
+            .map((match) => match[1]);
+        expect(named.length).toBeGreaterThan(20);
+        // The keys put together from parts: a row's status pill (a pending row has its button instead) and a failure's reason
+        const built = [
+            ...["queued", "running", "done", "failed", "not_run", "manual"].map((status) => `status.${status}`),
+            ...["service", "start", "version", "timeout"].map((reason) => `error.${reason}`),
+        ];
+        const missing = [...new Set([...named, ...built])].filter((key) => !english.includes(key));
+        expect(missing).toEqual([]);
+    });
+
     it("fall back to English for a language the card lacks, and to the key for one nobody has", () => {
         expect(translate("fi-FI", "common.title")).toBe("Docker-kontit");
         expect(translate("fi_FI", "common.title")).toBe("Docker-kontit");
