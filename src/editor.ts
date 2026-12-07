@@ -1,18 +1,17 @@
 /**
  * The card's visual editor: the title, which updates are shown (a WUD device, a list of update entities,
- * or every WUD update), the ones left out, how the card rounds its height to the rows of a sections view, and how a
- * list that scrolls shows that there is more. Its height mode is set in YAML only.
+ * or every WUD update), the ones left out, what the card shows while nothing waits, and the list's greatest height.
+ * The card's height in rows, for a view with no layout tab, and hiding the scrollbar are set in YAML only.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
-import { DEFAULT_SCROLL_INDICATOR } from "./const";
 import { wudEntities } from "./containers";
-import { scrollIndicatorData, scrollIndicatorSchema, tidyScrollIndicator } from "./fade";
 import type { HomeAssistant } from "./hass";
+import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
+import { WHEN_QUIET } from "./types";
 import type { WudQueueCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -31,8 +30,15 @@ function schema(hass: HomeAssistant, config: WudQueueCardConfig, text: (key: str
         { name: "entities", selector: { entity: { multiple: true, include_entities: entities } } },
         { name: "exclude", selector: { entity: { multiple: true, include_entities: entities } } },
         { name: "manual", selector: { entity: { multiple: true, include_entities: entities } } },
-        ...rowStepSchema(config, text),
-        ...scrollIndicatorSchema(text),
+        {
+            name: "when_quiet",
+            required: true,
+            selector: {
+                select: { mode: "dropdown", options: WHEN_QUIET.map((value) => ({ value, label: text(`editor.when_quiet_${value}`) })) },
+            },
+        },
+        // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
+        ...(heightStyle(config, "grid") ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]),
     ];
 }
 
@@ -52,7 +58,11 @@ export class WudQueueCardEditor extends LitElement {
         return html`
             <ha-form
                 .hass=${this.hass}
-                .data=${scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR)}
+                .data=${{
+                    ...this.config,
+                    when_quiet: this.config.when_quiet ?? WHEN_QUIET[0],
+                    list_rows: this.config.list_rows ?? DEFAULT_LIST_ROWS,
+                }}
                 .schema=${schema(this.hass, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
@@ -62,9 +72,14 @@ export class WudQueueCardEditor extends LitElement {
     }
 
     private valueChanged(event: CustomEvent<{ value: WudQueueCardConfig }>): void {
-        const config: WudQueueCardConfig = tidyScrollIndicator(tidyRowStep(event.detail.value), DEFAULT_SCROLL_INDICATOR);
+        const config: WudQueueCardConfig = { ...event.detail.value };
+        // The defaults are left out of the YAML.
+        if (config.when_quiet === WHEN_QUIET[0]) delete config.when_quiet;
+        if (config.list_rows == null || config.list_rows === DEFAULT_LIST_ROWS) delete config.list_rows;
         // Whatever is emptied is left out, so the configuration stays short.
-        for (const key of ["title", "device", "entities", "exclude", "manual"] as const) {
+        // An empty title stays: it is how the card is set to have none.
+        if (config.title == null) delete config.title;
+        for (const key of ["device", "entities", "exclude", "manual"] as const) {
             const value = config[key];
             if (value === undefined || value === null || String(value) === "" || (Array.isArray(value) && value.length === 0)) {
                 delete config[key];

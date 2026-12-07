@@ -1,8 +1,12 @@
-import type { ScrollIndicatorConfig } from "./fade";
 import type { LovelaceCardConfig } from "./hass";
-import type { RowStepConfig } from "./rows";
+import type { SizeConfig } from "./list-size";
 
-export interface WudQueueCardConfig extends LovelaceCardConfig, RowStepConfig, ScrollIndicatorConfig {
+/** What the card shows while nothing waits: a row per compose project, tiles of what there is, or one line. */
+export type WhenQuiet = "groups" | "tiles" | "line";
+
+export const WHEN_QUIET: WhenQuiet[] = ["groups", "tiles", "line"];
+
+export interface WudQueueCardConfig extends LovelaceCardConfig, SizeConfig {
     /** Shown at the top of the card. Without one the card is titled in the viewer's language. */
     title?: string;
     /** Every WUD update entity of this device. Without `device` or `entities`, every WUD update entity there is. */
@@ -13,6 +17,10 @@ export interface WudQueueCardConfig extends LovelaceCardConfig, RowStepConfig, S
     exclude?: string[];
     /** Update entities whose updates are shown but made by hand, so their rows have no install button. */
     manual?: string[];
+    /** Without it, a row per compose project. */
+    when_quiet?: WhenQuiet;
+    /** Set in YAML only, for a kiosk: what scrolls shows only its fading edges, and no scrollbar. */
+    hide_scrollbar?: boolean;
 }
 
 /** A container as the card shows it, read from WUD's update entity. */

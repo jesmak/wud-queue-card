@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DONE_KEEP, START_TIMEOUT } from "../src/const";
-import { browserLanguage, translate } from "../src/localize/localize";
 import "../src/wud-queue-card";
 import type { WudQueueCard } from "../src/wud-queue-card";
 import type { HassEntity, HomeAssistant } from "../src/hass";
@@ -49,9 +48,7 @@ afterEach(() => {
 
 /** The row of the waiting list whose name starts with the given text. */
 function row(root: ShadowRoot, name: string): HTMLElement | undefined {
-    return visible<HTMLElement>(root, ".scroll.pending .row:not(.sib, .proj-head)").find((r) =>
-        r.querySelector(".name")?.textContent?.trim().startsWith(name),
-    );
+    return visible<HTMLElement>(root, ".list .row.unit").find((r) => r.querySelector(".name")?.textContent?.trim().startsWith(name));
 }
 
 /** The player's install button pressed, and the card updated after it. */
@@ -75,25 +72,29 @@ function withPlayer(installed: string, latest: string, installing = false): Hass
 describe("the waiting updates", () => {
     it("are listed in install order, with old and new version, WUD last", async () => {
         const root = shadow(await card(hass()));
-        const rows = [...root.querySelectorAll(".scroll.pending .row:not(.sib, .proj-head)")];
+        const rows = [...root.querySelectorAll(".list .row.unit")];
         // The name without the service count that may follow it.
-        const own = (row: Element) => row.querySelector(".name")?.childNodes[1]?.textContent?.trim();
+        const own = (row: Element) =>
+            [...(row.querySelector(".name")?.childNodes ?? [])]
+                .filter((node) => node.nodeType === Node.TEXT_NODE)
+                .map((node) => node.textContent?.trim())
+                .find(Boolean);
         expect(rows.map(own)).toEqual(["app", "player", "web", "wud"]);
-        expect(rows[0].querySelector(".sub")?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.0.0 → 2.1.0");
-        expect(root.querySelector(".hd-sub")?.textContent).toBe("Päivityksiä saatavilla");
+        expect(rows[0].querySelector(".ver")?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.0.0 → 2.1.0");
+        expect(root.querySelector(".hd-sub")?.textContent).toBe("4 odottaa päivitystä");
     });
 
-    it("show a row of several services with their count, and up-to-date services of the project thinly", async () => {
+    it("show a row of several services with their count, and a project of several rows as a panel with its up-to-date row thin", async () => {
         const root = shadow(await card(hass()));
-        expect(names(root, ".scroll.pending .row:not(.sib, .proj-head)")).toContain("web3 palvelua");
-        expect(names(root, ".row.sib")).toEqual(["db"]);
-        expect(root.querySelector(".proj-head")?.textContent?.replace(/\s+/g, " ").trim()).toBe("media2 palvelua");
+        expect(names(root, ".list .row.unit")).toContain("web3 palvelua");
+        expect(names(root, ".panel .row.sib")).toEqual(["db"]);
+        expect(root.querySelector(".panel .grp-h")?.textContent?.replace(/\s+/g, "")).toBe("media2");
     });
 
     it("install a row with one call for all its services", async () => {
         const calls: unknown[][] = [];
         const root = shadow(await card(hass(sample(), calls)));
-        const web = [...root.querySelectorAll(".scroll.pending .row")].find((r) => r.textContent?.includes("3 palvelua"));
+        const web = [...root.querySelectorAll(".list .row.unit")].find((r) => r.textContent?.includes("3 palvelua"));
         (web?.querySelector("button.install") as HTMLButtonElement).click();
         expect(calls).toEqual([["update", "install", {}, { entity_id: ["update.web_site_a", "update.web_site_b", "update.web_site_c"] }]]);
     });
@@ -107,175 +108,176 @@ describe("the waiting updates", () => {
         expect(buttons.length).toBe(3);
         expect(buttons.every((b) => b.disabled)).toBe(true);
         expect(root.querySelector(".hd-sub")?.textContent).toBe("Päivitetään player");
-        expect(root.querySelector(".hd .hd-icon.running")?.getAttribute("icon")).toBe("mdi:sync");
+        expect(root.querySelector(".hd .hd-icon.running ha-icon")?.getAttribute("icon")).toBe("mdi:sync");
     });
 });
 
-describe("the two sections", () => {
-    it("switch: opening the up-to-date list folds the waiting updates under their line", async () => {
+/** The sample with every update installed. */
+function allCurrent(): HassEntity[] {
+    return sample().map((e) =>
+        e.state === "on" ? { ...e, state: "off", attributes: { ...e.attributes, latest_version: e.attributes.installed_version } } : e,
+    );
+}
+
+describe("the up-to-date rows", () => {
+    it("open under the waiting ones, which stay, and shut again", async () => {
         const element = await card(hass());
         const root = shadow(element);
-        expect(lines(root)).toEqual(["4 odottaa päivitystä", "1 ajan tasalla Näytä"]);
-        visible<HTMLButtonElement>(root, "button.switch")[0].click();
+        expect(lines(root)).toEqual(["1 ajan tasalla Näytä"]);
+        expect(names(root, ".rest")).toEqual([]);
+        root.querySelector<HTMLButtonElement>("button.show")!.click();
         await element.updateComplete;
-        // The open section's line has no button. Only the other one opens anything.
-        expect(lines(root)).toEqual(["4 odottaa päivitystä Näytä", "1 ajan tasalla"]);
-        expect(names(root, ".current")).toEqual(["cache"]);
-        expect(names(root, ".scroll.pending")).toEqual([]);
-        visible<HTMLButtonElement>(root, "button.switch")[0].click();
+        expect(lines(root)).toEqual(["1 ajan tasalla Piilota"]);
+        expect(names(root, ".rest")).toEqual(["cache"]);
+        expect(visible(root, ".list .row.unit").length).toBe(4);
+        root.querySelector<HTMLButtonElement>("button.show")!.click();
         await element.updateComplete;
-        expect(lines(root)).toEqual(["4 odottaa päivitystä", "1 ajan tasalla Näytä"]);
-        expect(names(root, ".current")).toEqual([]);
-    });
-
-    it("open the waiting list when the first update comes in, but not for later ones", async () => {
-        const current = sample().map((e) =>
-            e.state === "on" ? { ...e, state: "off", attributes: { ...e.attributes, latest_version: e.attributes.installed_version } } : e,
-        );
-        const element = await card(hass(current));
-        visible<HTMLButtonElement>(shadow(element), "button.switch")[0].click();
-        await element.updateComplete;
-        expect(names(shadow(element), ".current").length).toBeGreaterThan(0);
-
-        element.hass = hass(sample());
-        await element.updateComplete;
-        expect(names(shadow(element), ".scroll.pending").length).toBeGreaterThan(0);
-        expect(names(shadow(element), ".current")).toEqual([]);
-
-        // Back to the up-to-date list by hand: a further update doesn't take it away again.
-        visible<HTMLButtonElement>(shadow(element), "button.switch.current")[0].click();
-        await element.updateComplete;
-        element.hass = hass(withPlayer("1.4.0", "1.6.0"));
-        await element.updateComplete;
-        expect(names(shadow(element), ".scroll.pending")).toEqual([]);
+        expect(names(root, ".rest")).toEqual([]);
     });
 
     it("puts the status line in the title's place beside the icon when the title is set empty", async () => {
-        const list: HassEntity[] = [entity("update.cache", { image: "library/redis", installed: "8.0.1", service: "cache" })];
-        const titled = await card(hass(list), { height: 400 });
-        const element = await card(hass(list), { title: "", height: 400 });
-        const root = shadow(element);
+        const root = shadow(await card(hass(allCurrent()), { title: "" }));
         expect(root.querySelector(".hd .hd-title.hd-status")?.textContent).toBe("Kaikki ajan tasalla");
         expect(root.querySelector(".hd .hd-icon")).not.toBeNull();
         expect(root.querySelector(".hd-sub")).toBeNull();
-        // The status line no longer takes a row of its own, so the least height a held card needs is that much lower.
-        const least = (e: WudQueueCard) => (e as unknown as { minimumHeight(): number }).minimumHeight();
-        expect(least(titled) - least(element)).toBe(14);
-    });
-
-    it("puts less than a row to spare above the list on a card held to a height", async () => {
-        const list: HassEntity[] = [entity("update.cache", { image: "library/redis", installed: "8.0.1", service: "cache" })];
-        const element = await card(hass(list), { height: 400 });
-        Object.assign(element as unknown as { spare: number }, { spare: 24 });
-        await element.updateComplete;
-        expect(shadow(element).querySelector("ha-card")!.getAttribute("style")).toBe("height: 400px; --wq-spare: 24px");
-    });
-
-    it("show only the up-to-date line when nothing is waiting, and it opens and shuts", async () => {
-        const list: HassEntity[] = [entity("update.cache", { image: "library/redis", installed: "8.0.1", service: "cache" })];
-        const element = await card(hass(list));
-        const root = shadow(element);
-        expect(root.querySelector(".hd-sub")?.textContent).toBe("Kaikki ajan tasalla");
-        expect(names(root, ".current")).toEqual([]);
-        visible<HTMLButtonElement>(root, "button.switch")[0].click();
-        await element.updateComplete;
-        expect(lines(root)).toEqual(["1 ajan tasalla Piilota"]);
-        expect(names(root, ".current")).toEqual(["cache"]);
-        visible<HTMLButtonElement>(root, "button.switch")[0].click();
-        await element.updateComplete;
-        expect(names(root, ".current")).toEqual([]);
     });
 
     it.each([
-        ["its content", undefined, {}, ""],
-        ["a fixed height", undefined, { height: 300 }, "height: 300px"],
-        ["a maximum height", undefined, { max_height: 400 }, "max-height: 400px"],
-        ["grid rows in a sections view", "grid", { height: 300, grid_options: { rows: 6 } }, "height: 100%"],
-        ["the mode when the grid rows are automatic", "grid", { height: 300, grid_options: { rows: "auto" } }, "height: 300px"],
+        ["its content, with the most its list takes", undefined, {}, "--wq-list: 256px"],
+        ["a height in pixels", undefined, { height: 400 }, "height: 400px"],
+        ["its own rows", undefined, { rows: 6 }, "height: 376px"],
+        ["grid rows in a sections view", "grid", { grid_options: { rows: 6 } }, "height: 100%"],
+        ["its content when the grid rows are automatic", "grid", { grid_options: { rows: "auto" } }, "--wq-list: 256px"],
     ])("sizes itself by %s", async (_name, layout, extra, style) => {
         const root = shadow(await card(hass(), extra, layout));
         expect(root.querySelector<HTMLElement>("ha-card")?.getAttribute("style") ?? "").toBe(style);
     });
 
-    it("puts the header, the status line and the list in that order, with the waiting rows in the open section", async () => {
-        const root = shadow(await card(hass(), { height: 300 }));
+    it("puts the header, the status line, the list and the line of those up to date in that order", async () => {
+        const root = shadow(await card(hass()));
         const haCard = root.querySelector("ha-card")!;
-        expect([...haCard.children].map((child) => child.className)).toEqual(["hd", "hd-sub", "list"]);
-        const list = haCard.querySelector(".list")!;
-        expect([...list.children].map((child) => child.classList[0])).toEqual(["switch", "fold", "switch", "fold"]);
-        expect(list.querySelector(".fold.open > .fold-in > .scroll.pending")).not.toBeNull();
+        expect([...haCard.children].map((child) => child.classList[0])).toEqual(["look-header", "look-sub", "list", "switch"]);
     });
 
-    it("keeps sliding while the other section still slides, and lets go once the last one ends", async () => {
+    it("slides until the fold's slide ends", async () => {
         const element = await card(hass());
-        const isSliding = () => shadow(element).querySelector("ha-card")!.classList.contains("sliding");
-        const end = (fold: HTMLElement) => {
-            const event = new Event("transitionend") as TransitionEvent;
-            Object.defineProperty(event, "propertyName", { value: "grid-template-rows" });
-            fold.dispatchEvent(event);
-        };
-        visible<HTMLButtonElement>(shadow(element), "button.switch")[0].click();
-        await element.updateComplete;
-        const [first, other] = shadow(element).querySelectorAll<HTMLElement>(".fold");
-        other!.getAnimations = () => [{}] as Animation[];
-        end(first!);
+        const isSliding = () => shadow(element).querySelector("ha-card")!.classList.contains("look-sliding");
+        shadow(element).querySelector<HTMLButtonElement>("button.show")!.click();
         await element.updateComplete;
         expect(isSliding()).toBe(true);
-        other!.getAnimations = () => [];
-        end(other!);
+        const event = new Event("transitionend", { bubbles: true }) as TransitionEvent;
+        Object.defineProperty(event, "propertyName", { value: "grid-template-rows" });
+        shadow(element).querySelector(".fold")!.dispatchEvent(event);
         await element.updateComplete;
         expect(isSliding()).toBe(false);
     });
 
-    it("lets the open section scroll again when the card comes back after leaving the page mid-slide", async () => {
+    it("no longer slides when the card comes back after leaving the page mid-slide", async () => {
         const element = await card(hass());
-        visible<HTMLButtonElement>(shadow(element), "button.switch")[0].click();
+        shadow(element).querySelector<HTMLButtonElement>("button.show")!.click();
         await element.updateComplete;
-        expect(shadow(element).querySelector("ha-card")?.classList.contains("sliding")).toBe(true);
+        expect(shadow(element).querySelector("ha-card")?.classList.contains("look-sliding")).toBe(true);
         element.remove();
         document.body.append(element);
         await element.updateComplete;
-        expect(shadow(element).querySelector("ha-card")?.classList.contains("sliding")).toBe(false);
+        expect(shadow(element).querySelector("ha-card")?.classList.contains("look-sliding")).toBe(false);
+    });
+
+    it("fades the bottom edge of a list that runs past it", async () => {
+        const element = await card(hass());
+        const list = shadow(element).querySelector(".list") as HTMLElement;
+        Object.defineProperty(list, "scrollHeight", { value: 600, configurable: true });
+        Object.defineProperty(list, "clientHeight", { value: 200, configurable: true });
+        element.requestUpdate();
+        await element.updateComplete;
+        expect(["fade-top", "fade-bottom"].filter((name) => list.classList.contains(name))).toEqual(["fade-bottom"]);
+    });
+});
+
+describe("while nothing waits", () => {
+    it("shows a row for each compose project, and one with several rows opens to them", async () => {
+        const element = await card(hass(allCurrent()));
+        const root = shadow(element);
+        expect(root.querySelector(".hd-sub")?.textContent).toBe("Kaikki ajan tasalla");
+        expect(root.querySelectorAll(".body > .group").length).toBe(5);
+        const media = root.querySelector<HTMLButtonElement>("button.sum")!;
+        expect(media.textContent?.replace(/\s+/g, " ").trim()).toBe("media 2 konttia");
+        expect(names(root, ".group .panel")).toEqual([]);
+        media.click();
+        await element.updateComplete;
+        expect(names(root, ".group .panel")).toEqual(["db", "player"]);
+        // A project of one row is that row, with its version.
+        expect(names(root, ".row.own")).toContain("web3 palvelua");
+    });
+
+    it("shows tiles over the line that opens the list, when set to", async () => {
+        const element = await card(hass(allCurrent()), { when_quiet: "tiles" });
+        const root = shadow(element);
+        const texts = (selector: string) => [...root.querySelectorAll(selector)].map((e) => e.textContent?.trim());
+        expect(texts(".tile-name")).toEqual(["Kontteja", "Compose-projekteja", "Ei käynnissä", "Vanhin image"]);
+        expect(texts(".tile-value").slice(2)).toEqual(["0", "–"]);
+        expect(lines(root)).toEqual(["6 ajan tasalla Näytä"]);
+        expect(names(root, ".rest")).toEqual([]);
+        root.querySelector<HTMLButtonElement>("button.show")!.click();
+        await element.updateComplete;
+        expect(names(root, ".rest").length).toBe(6);
+    });
+
+    it("shows only the line that opens the list, when set to", async () => {
+        const root = shadow(await card(hass(allCurrent()), { when_quiet: "line" }));
+        expect(root.querySelector(".tiles")).toBeNull();
+        expect(root.querySelector(".group")).toBeNull();
+        expect(lines(root)).toEqual(["6 ajan tasalla Näytä"]);
+    });
+
+    it("marks a container that isn't running on its row and in the header", async () => {
+        const list = allCurrent().map((e) =>
+            e.entity_id === "update.cache" ? { ...e, attributes: { ...e.attributes, status: "exited" } } : e,
+        );
+        const root = shadow(await card(hass(list)));
+        expect(root.querySelector(".hd-sub")?.textContent).toBe("1 kontti ei käynnissä");
+        expect(root.querySelector(".hd .hd-icon.stopped")).not.toBeNull();
+        const cache = [...root.querySelectorAll(".row.own")].find((r) => r.querySelector(".name")?.textContent?.trim().startsWith("cache"));
+        expect(cache?.querySelector(".pill.stopped")?.textContent).toBe("Ei käynnissä");
+        expect(root.querySelectorAll(".pill.stopped").length).toBe(1);
+    });
+
+    it("counts those not running on their project's row, and warns of them on their tile", async () => {
+        const list = allCurrent().map((e) =>
+            e.entity_id === "update.media_db" ? { ...e, attributes: { ...e.attributes, status: "exited" } } : e,
+        );
+        const groups = shadow(await card(hass(list)));
+        expect(groups.querySelector("button.sum .away")?.textContent).toBe("1 kontti ei käynnissä");
+        const tiles = shadow(await card(hass(list), { when_quiet: "tiles" }));
+        expect(tiles.querySelector(".tile.warns .tile-value")?.textContent).toBe("1");
+    });
+
+    it("lets an update that waits come before a container that isn't running, in the header", async () => {
+        const list = sample().map((e) =>
+            e.entity_id === "update.cache" ? { ...e, attributes: { ...e.attributes, status: "exited" } } : e,
+        );
+        const root = shadow(await card(hass(list)));
+        expect(root.querySelector(".hd .hd-icon.pending")).not.toBeNull();
+        expect(root.querySelector(".hd-sub")?.textContent).toBe("4 odottaa päivitystä");
     });
 
     it.each([
-        ["held to a height", undefined, { height: 300 }, ["fade-bottom"]],
-        ["held up to a limit", undefined, { max_height: 300 }, ["fade-bottom"]],
-        ["held by rows in a sections view", "grid", { grid_options: { rows: 4 } }, ["fade-bottom"]],
-        [
-            "held to a height with automatic rows in a sections view",
-            "grid",
-            { height: 300, grid_options: { rows: "auto" } },
-            ["fade-bottom"],
-        ],
-        ["held by the older layout options' rows in a sections view", "grid", { layout_options: { grid_rows: 4 } }, ["fade-bottom"]],
-        ["never in auto", undefined, {}, []],
-        ["never in auto with automatic rows in a sections view", "grid", { grid_options: { rows: "auto" } }, []],
-        ["never by grid rows outside a sections view", undefined, { grid_options: { rows: 4 } }, []],
-    ])("fades the bottom edge of the open section that runs past it when %s", async (_name, layout, extra, expected) => {
-        const element = await card(hass(), extra, layout);
-        const scroll = shadow(element).querySelector(".fold.open .scroll") as HTMLElement;
-        Object.defineProperty(scroll, "scrollHeight", { value: 600, configurable: true });
-        Object.defineProperty(scroll, "clientHeight", { value: 200, configurable: true });
-        element.requestUpdate();
-        await element.updateComplete;
-        expect(["fade-top", "fade-bottom"].filter((name) => scroll.classList.contains(name))).toEqual(expected);
-    });
-
-    it("lets go of the open section's fade when the card goes from held to auto, and fades it again when held again", async () => {
-        const element = await card(hass(), { height: 300 });
-        const scroll = shadow(element).querySelector(".fold.open .scroll") as HTMLElement;
-        Object.defineProperty(scroll, "scrollHeight", { value: 600, configurable: true });
-        Object.defineProperty(scroll, "clientHeight", { value: 200, configurable: true });
-        element.requestUpdate();
-        await element.updateComplete;
-        expect([...scroll.classList].filter((name) => name.startsWith("fade"))).toEqual(["fades", "fade-bottom"]);
-        element.setConfig({ type: "custom:wud-queue-card" });
-        await element.updateComplete;
-        expect([...scroll.classList].filter((name) => name.startsWith("fade"))).toEqual([]);
-        element.setConfig({ type: "custom:wud-queue-card", height: 300 });
-        await element.updateComplete;
-        expect([...scroll.classList].filter((name) => name.startsWith("fade"))).toEqual(["fades", "fade-bottom"]);
+        ["in days under two months", "2026-11-01T00:00:00Z", "30 pv"],
+        ["in months under two years", "2026-01-01T00:00:00Z", "11 kk"],
+        ["in years from there on", "2023-12-01T00:00:00Z", "3 v"],
+    ])("tells the oldest image's age %s, with its name, and passes one with no real date", async (_name, created, age) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+        const list = [
+            entity("update.cache", { image: "library/redis", installed: "8.0.1", service: "cache", created }),
+            entity("update.proxy", { image: "library/caddy", installed: "2.10.0", service: "proxy", created: "1970-01-01T00:00:00Z" }),
+            entity("update.fresh", { image: "library/nginx", installed: "1.29.0", service: "fresh", created: "2026-11-30T00:00:00Z" }),
+        ];
+        const root = shadow(await card(hass(list), { when_quiet: "tiles" }));
+        const tile = [...root.querySelectorAll(".tile")].at(-1);
+        expect(tile?.querySelector(".tile-name")?.textContent).toBe("Vanhin image, cache");
+        expect(tile?.querySelector(".tile-value")?.textContent).toBe(age);
+        vi.useRealTimers();
     });
 });
 
@@ -352,7 +354,7 @@ describe("installs over time", () => {
         element.hass = hass(withPlayer("1.5.0", "1.6.0"));
         await element.updateComplete;
         const again = row(shadow(element), "player");
-        expect(again?.querySelector(".sub")?.textContent?.replace(/\s+/g, " ").trim()).toBe("1.5.0 → 1.6.0");
+        expect(again?.querySelector(".ver")?.textContent?.replace(/\s+/g, " ").trim()).toBe("1.5.0 → 1.6.0");
         expect(again?.querySelector("button.install")).not.toBeNull();
     });
 
@@ -399,18 +401,43 @@ describe("the configuration", () => {
         expect(opened).toEqual([{ entityId: "update.media_player" }]);
     });
 
-    it("refuses a height that isn't a positive number of pixels, and an unknown height mode, with an error about the height", () => {
+    it("refuses a value of the wrong kind where it would otherwise pass for another", () => {
         const element = document.createElement("wud-queue-card") as WudQueueCard;
         const config = (extra: Record<string, unknown>) => ({ type: "custom:wud-queue-card", ...extra }) as never;
-        const error = translate(browserLanguage(), "common.invalid_height");
-        expect(error).toMatch(/^Invalid height\./);
-        for (const value of ["300px", 0, -10]) {
-            expect(() => element.setConfig(config({ max_height: value }))).toThrow(error);
-            expect(() => element.setConfig(config({ height: value }))).toThrow(error);
-        }
-        expect(() => element.setConfig(config({ height_mode: "tall" }))).toThrow(error);
+        expect(() => element.setConfig(config({ hide_scrollbar: "false" }))).toThrow();
+        expect(() => element.setConfig(config({ title: 5 }))).toThrow();
+        expect(() => element.setConfig(config({ hide_scrollbar: true, title: "" }))).not.toThrow();
+    });
+
+    it("keeps an empty title when the editor changes something else, as it is how the card has none", async () => {
+        await import("../src/editor");
+        const editor = document.createElement("wud-queue-card-editor") as HTMLElement & {
+            hass?: HomeAssistant;
+            setConfig(config: unknown): void;
+        };
+        editor.hass = hass(sample());
+        editor.setConfig({ type: "custom:wud-queue-card", title: "" });
+        document.body.append(editor);
+        await (editor as unknown as { updateComplete: Promise<boolean> }).updateComplete;
+        const changed: { title?: string; when_quiet?: string }[] = [];
+        editor.addEventListener("config-changed", (event) => changed.push((event as CustomEvent).detail.config));
+        const form = editor.shadowRoot!.querySelector("ha-form")!;
+        form.dispatchEvent(
+            new CustomEvent("value-changed", { detail: { value: { type: "custom:wud-queue-card", title: "", when_quiet: "line" } } }),
+        );
+        expect(changed).toEqual([{ type: "custom:wud-queue-card", title: "", when_quiet: "line" }]);
+        editor.remove();
+    });
+
+    it("refuses the options it no longer has, by name, and a height or rows under its least", () => {
+        const element = document.createElement("wud-queue-card") as WudQueueCard;
+        const config = (extra: Record<string, unknown>) => ({ type: "custom:wud-queue-card", ...extra }) as never;
+        expect(() => element.setConfig(config({ height_mode: "max", max_height: 300 }))).toThrow(/height_mode, max_height/);
+        expect(() => element.setConfig(config({ height: 100 }))).toThrow(/^Invalid height\. .* 312\.$/);
+        expect(() => element.setConfig(config({ rows: 2 }))).toThrow(/^Invalid rows\. .* 5\.$/);
+        expect(() => element.setConfig(config({ when_quiet: "check" }))).toThrow(/^Invalid when_quiet\./);
         // Left empty in YAML, each is unset.
-        expect(() => element.setConfig(config({ height_mode: null, height: null, max_height: null }))).not.toThrow();
+        expect(() => element.setConfig(config({ rows: null, height: null, list_rows: null }))).not.toThrow();
     });
 });
 
@@ -474,7 +501,7 @@ describe("with the WUD Queue integration", () => {
         const player = row(root, "player");
         expect(player?.querySelector("button.install")).toBeNull();
         expect(player?.querySelector(".pill.manual")?.textContent?.trim()).toBe("Käsin");
-        expect(player?.querySelector(".sub.ver")?.textContent?.replace(/\s+/g, " ").trim()).not.toBe("");
+        expect(player?.querySelector(".ver")?.textContent?.replace(/\s+/g, " ").trim()).not.toBe("");
 
         action(root)?.click();
         expect((calls[0][2] as { entity_id: string[] }).entity_id).not.toContain("update.media_player");
@@ -654,11 +681,18 @@ describe("with the WUD Queue integration", () => {
         };
         const root = shadow(await card(withQueue(hass(sample(), calls), queue)));
         expect(root.querySelector(".hd-sub")?.textContent).toBe("player ei päivittynyt");
-        expect(root.querySelector(".hd .hd-icon.failed")?.getAttribute("icon")).toBe("mdi:alert-circle-outline");
+        expect(root.querySelector(".hd .hd-icon.failed ha-icon")?.getAttribute("icon")).toBe("mdi:alert-circle-outline");
         expect(root.querySelector(".errline")?.textContent).toContain("puolessa tunnissa");
         expect(row(root, "wud")?.querySelector("button.install")).not.toBeNull();
         expect(action(root)?.textContent?.trim()).toBe("Yritä uudelleen");
         action(root)?.click();
         expect(calls).toEqual([["wud_queue", "retry", {}]]);
+    });
+
+    it("gives no cause for a failure that came without one", async () => {
+        const queue = { state: "failed" as const, items: [item("player", "failed", ["update.media_player"])] };
+        const root = shadow(await card(withQueue(hass(sample()), queue)));
+        expect(row(root, "player")?.querySelector(".pill.failed")).not.toBeNull();
+        expect(root.querySelector(".errline")).toBeNull();
     });
 });
