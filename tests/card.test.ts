@@ -135,8 +135,8 @@ describe("the up-to-date rows", () => {
         expect(names(root, ".rest")).toEqual([]);
     });
 
-    it("puts the status line in the title's place beside the icon when the title is set empty", async () => {
-        const root = shadow(await card(hass(allCurrent()), { title: "" }));
+    it.each(["", " "])("puts the status line in the title's place beside the icon when the title is '%s'", async (title) => {
+        const root = shadow(await card(hass(allCurrent()), { title }));
         expect(root.querySelector(".hd .hd-title.hd-status")?.textContent).toBe("Kaikki ajan tasalla");
         expect(root.querySelector(".hd .hd-icon")).not.toBeNull();
         expect(root.querySelector(".hd-sub")).toBeNull();
