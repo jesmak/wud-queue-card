@@ -837,6 +837,8 @@ var en_default = {
     invalid_height: "Invalid height. It must be a number of pixels, at least {min}.",
     invalid_list_rows: "Invalid list_rows. It must be a whole number of at least 1.",
     invalid_when_quiet: "Invalid when_quiet. It must be groups, tiles or line.",
+    invalid_layout: "Invalid layout. It must be full or line.",
+    invalid_read_only: "Invalid read_only. It must be true or false.",
     no_entities: "No What's Up Docker update entities found",
     all_current: "All up to date",
     updating: "Updating {name}",
@@ -857,7 +859,15 @@ var en_default = {
     containers: "{n} containers",
     containers_one: "{n} container",
     not_running: "{n} containers not running",
-    not_running_one: "{n} container not running"
+    not_running_one: "{n} container not running",
+    projects: "{n} projects",
+    projects_one: "{n} project"
+  },
+  line: {
+    pending: "{n} waiting",
+    queued: "{n} queued",
+    not_run: "{n} not run",
+    done: "{n} updated"
   },
   tile: {
     containers: "Containers",
@@ -882,6 +892,12 @@ var en_default = {
     timeout: "The update did not finish within half an hour. Check What's Up Docker's logs."
   },
   editor: {
+    layout: "Layout",
+    layout_helper: "Full shows everything. Line is a single row with the card's status and its button.",
+    layout_full: "Full",
+    layout_line: "Line",
+    read_only: "Read only",
+    read_only_helper: "The card gets nothing to tap. Meant for a static dashboard, such as a kiosk screen without touch.",
     title: "Title",
     device: "What's Up Docker device",
     device_helper: "Shows every update of the chosen WUD device. Leave empty to show the updates of all WUD devices.",
@@ -912,6 +928,8 @@ var fi_default = {
     invalid_height: "Virheellinen height. Sen on oltava luku pikselein\xE4, v\xE4hint\xE4\xE4n {min}.",
     invalid_list_rows: "Virheellinen list_rows. Sen on oltava kokonaisluku, v\xE4hint\xE4\xE4n 1.",
     invalid_when_quiet: "Virheellinen when_quiet. Sen on oltava groups, tiles tai line.",
+    invalid_layout: "Virheellinen layout. Sen on oltava full tai line.",
+    invalid_read_only: "Virheellinen read_only. Sen on oltava true tai false.",
     no_entities: "What's Up Dockerin p\xE4ivitysentiteettej\xE4 ei l\xF6ytynyt",
     all_current: "Kaikki ajan tasalla",
     updating: "P\xE4ivitet\xE4\xE4n {name}",
@@ -932,7 +950,15 @@ var fi_default = {
     containers: "{n} konttia",
     containers_one: "{n} kontti",
     not_running: "{n} konttia ei k\xE4ynniss\xE4",
-    not_running_one: "{n} kontti ei k\xE4ynniss\xE4"
+    not_running_one: "{n} kontti ei k\xE4ynniss\xE4",
+    projects: "{n} projektia",
+    projects_one: "{n} projekti"
+  },
+  line: {
+    pending: "{n} odottaa",
+    queued: "{n} jonossa",
+    not_run: "{n} ei ajettu",
+    done: "{n} p\xE4ivitetty"
   },
   tile: {
     containers: "Kontteja",
@@ -957,6 +983,12 @@ var fi_default = {
     timeout: "P\xE4ivitys ei valmistunut puolessa tunnissa. Tarkista What's Up Dockerin lokit."
   },
   editor: {
+    layout: "Asettelu",
+    layout_helper: "T\xE4ysi n\xE4ytt\xE4\xE4 kaiken. Rivi on yksi ainoa rivi, jossa on kortin tila ja sen painike.",
+    layout_full: "T\xE4ysi",
+    layout_line: "Rivi",
+    read_only: "Vain luku",
+    read_only_helper: "Kortille ei lis\xE4t\xE4 napautettavia elementtej\xE4. Tarkoitettu staattiselle kojelaudalle, esim. kioskin\xE4yt\xF6lle joka ei tue kosketusta.",
     title: "Otsikko",
     device: "What's Up Docker -laite",
     device_helper: "N\xE4ytt\xE4\xE4 kaikki valitun WUD-laitteen p\xE4ivitykset. J\xE4t\xE4 tyhj\xE4ksi n\xE4ytt\xE4\xE4ksesi kaikkien WUD-laitteiden p\xE4ivitykset.",
@@ -1011,12 +1043,19 @@ function browserLanguage() {
 
 // src/types.ts
 var WHEN_QUIET = ["groups", "tiles", "line"];
+var LAYOUTS = ["full", "line"];
 
 // src/editor.ts
 function schema(hass, config, text2) {
   const entities = wudEntities(hass);
+  const line = config.layout === "line";
   return [
-    { name: "title", selector: { text: {} } },
+    {
+      name: "layout",
+      required: true,
+      selector: { select: { mode: "dropdown", options: LAYOUTS.map((value) => ({ value, label: text2(`editor.layout_${value}`) })) } }
+    },
+    ...line ? [] : [{ name: "title", selector: { text: {} } }],
     // WUD reaches Home Assistant over MQTT; its devices are the ones that own WUD's update entities.
     {
       name: "device",
@@ -1025,15 +1064,21 @@ function schema(hass, config, text2) {
     { name: "entities", selector: { entity: { multiple: true, include_entities: entities } } },
     { name: "exclude", selector: { entity: { multiple: true, include_entities: entities } } },
     { name: "manual", selector: { entity: { multiple: true, include_entities: entities } } },
-    {
-      name: "when_quiet",
-      required: true,
-      selector: {
-        select: { mode: "dropdown", options: WHEN_QUIET.map((value) => ({ value, label: text2(`editor.when_quiet_${value}`) })) }
+    ...line ? [] : [
+      {
+        name: "when_quiet",
+        required: true,
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: WHEN_QUIET.map((value) => ({ value, label: text2(`editor.when_quiet_${value}`) }))
+          }
+        }
       }
-    },
+    ],
     // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
-    ...heightStyle(config, "grid") ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]
+    ...line || heightStyle(config, "grid") ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }],
+    { name: "read_only", selector: { boolean: {} } }
   ];
 }
 var WudQueueCardEditor = class extends i4 {
@@ -1053,6 +1098,7 @@ var WudQueueCardEditor = class extends i4 {
                 .hass=${this.hass}
                 .data=${{
       ...this.config,
+      layout: this.config.layout ?? LAYOUTS[0],
       when_quiet: this.config.when_quiet ?? WHEN_QUIET[0],
       list_rows: this.config.list_rows ?? DEFAULT_LIST_ROWS
     }}
@@ -1066,6 +1112,8 @@ var WudQueueCardEditor = class extends i4 {
   valueChanged(event) {
     const config = { ...event.detail.value };
     if (config.when_quiet === WHEN_QUIET[0]) delete config.when_quiet;
+    if (config.layout === LAYOUTS[0]) delete config.layout;
+    if (!config.read_only) delete config.read_only;
     if (config.list_rows == null || config.list_rows === DEFAULT_LIST_ROWS) delete config.list_rows;
     if (config.title == null) delete config.title;
     for (const key of ["device", "entities", "exclude", "manual"]) {
@@ -1328,6 +1376,142 @@ function revealIn(scroller, first, last) {
     scroller.scrollBy({ top: down, behavior: "smooth" });
   }
 }
+var lookLine = /* @__PURE__ */ (() => i`
+    .look-line {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        box-sizing: border-box;
+        height: 56px;
+        padding: 12px;
+    }
+
+    .look-line-main {
+        flex: 0 1 auto;
+        min-width: 0;
+        font-size: 16px;
+        line-height: 24px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Its basis is 0, so the main text has the first claim on the room. The words and the icons lie in one cell, the
+       hidden one keeping its width, so each can be measured whichever is shown. */
+    .look-line-rest {
+        flex: 1 1 0;
+        min-width: 0;
+        display: grid;
+        justify-items: end;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--secondary-text-color);
+    }
+
+    .look-rest-long,
+    .look-rest-short {
+        grid-area: 1 / 1;
+        max-width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .look-rest-short {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-long,
+    .look-fit-none .look-rest-long {
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-short {
+        visibility: visible;
+    }
+
+    .look-rest-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-item ha-icon {
+        display: flex;
+    }
+
+    /* A part that is only an icon, in the words before the rest. */
+    .look-rest-icon {
+        display: inline-flex;
+        vertical-align: -3px;
+        margin-inline-end: 6px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-short .look-rest-icon {
+        margin-inline-end: 0;
+    }
+
+    .look-line-iconic .look-line-label {
+        display: none;
+    }
+`)();
+function lineRest(parts, fit) {
+  const icon = (part) => {
+    const title = part.title ?? part.long ?? "";
+    return b2`<ha-icon
+            class="look-rest-icon ${part.tone ?? ""}"
+            icon=${part.icon ?? ""}
+            title=${title}
+            aria-label=${title}
+        ></ha-icon>`;
+  };
+  const worded = parts.filter((part) => part.long);
+  return b2`<span class="look-line-rest">
+        <span class="look-rest-long" aria-hidden=${fit.rest === "words" ? "false" : "true"}
+            >${parts.filter((part) => !part.long && part.icon).map(icon)}${worded.map(
+    (part, index) => b2`${index ? " \xB7 " : ""}<span class=${part.tone ?? ""} title=${part.title ?? A}>${part.long}</span>`
+  )}</span
+        >
+        <span class="look-rest-short" aria-hidden=${fit.rest === "icons" ? "false" : "true"}>
+            ${parts.filter((part) => part.icon && !part.minor).map(
+    (part) => part.long || part.short !== void 0 ? b2`<span
+                              class="look-rest-item ${part.tone ?? ""}"
+                              title=${part.title ?? part.long ?? ""}
+                              aria-label=${part.title ?? part.long ?? ""}
+                              ><ha-icon icon=${part.icon}></ha-icon>${part.short ?? A}</span
+                          >` : icon(part)
+  )}
+        </span>
+    </span>`;
+}
+var SLACK_PX = 0.01;
+function measureLine(root, drawn) {
+  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
+  const empty = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
+  const main = root.querySelector(".look-line-main");
+  const text2 = root.querySelector(".look-line-label");
+  let label = drawn.label;
+  if (text2 && main) {
+    if (label) {
+      text2.dataset.width = String(text2.offsetWidth);
+      label = !cut(main);
+    } else {
+      const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
+      label = !cut(main) && free >= Number(text2.dataset.width ?? Infinity);
+    }
+  }
+  const long = root.querySelector(".look-rest-long");
+  const short = root.querySelector(".look-rest-short");
+  const rest = empty(long) || !cut(long) ? "words" : !empty(short) && !cut(short) ? "icons" : "none";
+  return { rest, label };
+}
 
 // src/wud-queue-card.ts
 console.info(
@@ -1347,7 +1531,7 @@ registry.customCards.push({
 });
 var DOCKER_EPOCH = Date.UTC(2013, 0, 1);
 var px = (value) => parseFloat(value) || 0;
-var SLACK_PX = 0.01;
+var SLACK_PX2 = 0.01;
 var MIN_ROWS = 5;
 var LIST_END_PX = 8;
 var NARROW_PX = 400;
@@ -1383,6 +1567,7 @@ var WudQueueCard = class extends i4 {
     this.sliding = false;
     this.narrow = false;
     this.tight = false;
+    this.lineFit = { rest: "words", label: true };
     this.beside = false;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
     /** How each remembered install is going, worked out once per update. */
@@ -1455,6 +1640,12 @@ var WudQueueCard = class extends i4 {
     if (config.when_quiet !== void 0 && !WHEN_QUIET.includes(config.when_quiet)) {
       throw error("common.invalid_when_quiet");
     }
+    if (config.layout != null && !LAYOUTS.includes(config.layout)) {
+      throw error("common.invalid_layout");
+    }
+    if (config.read_only != null && typeof config.read_only !== "boolean") {
+      throw error("common.invalid_read_only");
+    }
     const typed = (value, type) => value === void 0 || value === null || typeof value === type;
     if (!typed(config.hide_scrollbar, "boolean") || !typed(config.title, "string") || !typed(config.device, "string")) {
       throw error("common.invalid_configuration");
@@ -1462,12 +1653,15 @@ var WudQueueCard = class extends i4 {
     this.config = { ...config, entities, exclude, manual };
   }
   getCardSize() {
-    return cardSize(this.config ?? {});
+    return this.config?.layout === "line" ? 2 : cardSize(this.config ?? {});
   }
   // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row
   // has too little room left for its name beside its icon and its button. With no rows or height of its own the card
-  // follows its content, which the layout tab calls automatic.
+  // follows its content, which the layout tab calls automatic. The line is always one row, and six columns are enough.
   getGridOptions() {
+    if (this.config?.layout === "line") {
+      return { columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 };
+    }
     const rows = gridRows(this.config ?? {});
     return { columns: 12, min_columns: 9, min_rows: MIN_ROWS, ...rows === void 0 ? {} : { rows } };
   }
@@ -1503,6 +1697,10 @@ var WudQueueCard = class extends i4 {
         this.narrow = !this.narrow;
         return;
       }
+      if (this.config?.layout === "line") {
+        this.fitLine();
+        return;
+      }
       if (!this.measureAction()) {
         return;
       }
@@ -1532,7 +1730,7 @@ var WudQueueCard = class extends i4 {
     const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
     if (!list) {
       const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
-      card.style.minHeight = `${wholeRows(end - box.top + foot - SLACK_PX)}px`;
+      card.style.minHeight = `${wholeRows(end - box.top + foot - SLACK_PX2)}px`;
       return;
     }
     const line = list.nextElementSibling;
@@ -1575,7 +1773,7 @@ var WudQueueCard = class extends i4 {
     const fits = infos.every((info, i5) => {
       const style = getComputedStyle(info);
       const parts = [...info.children].reduce((sum, part) => sum + px(getComputedStyle(part).width), 0);
-      return parts + px(style.columnGap) <= px(style.width) + SLACK_PX && sideBySide[i5] <= under[i5] + SLACK_PX;
+      return parts + px(style.columnGap) <= px(style.width) + SLACK_PX2 && sideBySide[i5] <= under[i5] + SLACK_PX2;
     });
     card.classList.remove("measuring");
     card.classList.toggle("beside", was);
@@ -1722,7 +1920,11 @@ var WudQueueCard = class extends i4 {
     }
     const projects = this.projectList;
     const title = this.config.title ?? this.text("common.title");
+    const line = this.config.layout === "line";
     if (projects.length === 0) {
+      if (line) {
+        return this.renderLine(void 0, A, { main: this.text("common.no_entities"), parts: [] });
+      }
       return b2`<ha-card style=${this.cardStyle()}>
                 <div class="look-header hd"><div class="look-title hd-title" title=${title}>${title}</div></div>
                 <div class="message">${this.text("common.no_entities")}</div>
@@ -1742,7 +1944,10 @@ var WudQueueCard = class extends i4 {
     const icon = b2`<span class="look-disc hd-icon ${state}"
             ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
         ></span>`;
-    const action = queue ? this.queueAction(queue, pendingUnits, followed) : A;
+    const action = queue && !this.config.read_only ? this.queueAction(queue, pendingUnits, followed) : A;
+    if (line) {
+      return this.renderLine(state, action, this.lineParts(projects, pendingUnits, followed, queue, down));
+    }
     const card = (content) => b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()} @transitionend=${this.slid}>
                 ${this.header(icon, title, status, action)} ${queue && queue.items.length > 0 ? this.progress(queue) : A} ${content}
             </ha-card>`;
@@ -1773,6 +1978,82 @@ var WudQueueCard = class extends i4 {
                 ${currentCount > 0 ? this.switchLine(currentCount) : A}`
     );
   }
+  /**
+   * The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. Without
+   * a state, as when no entity was found, it has no disc and says so quietly, as the full card does.
+   */
+  renderLine(state, action, { main, parts }) {
+    const classes = ["as-line", "look-line", `look-fit-${this.lineFit.rest}`, this.lineFit.label ? "" : "look-line-iconic"];
+    return b2`<ha-card class=${classes.join(" ")}>
+            ${state ? b2`<span class="look-disc hd-icon ${state}"
+                          ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
+                      ></span>` : A}
+            <span class="look-line-main line-tone ${state ?? "muted"}" title=${main}>${main}</span>
+            ${lineRest(parts, this.lineFit)} ${action}
+        </ha-card>`;
+  }
+  /**
+   * What the line says, as the status line does: what is being updated and how far the queue is, what failed and what
+   * the run left, what waits and which, what isn't running, or that all is up to date, how many containers there are
+   * and in how many compose projects.
+   */
+  lineParts(projects, units, followed, queue, down) {
+    const containers = projects.flatMap((p3) => p3.units.flatMap((u3) => u3.containers));
+    const items = queue?.items ?? [];
+    const counted = (status) => items.filter((item) => item.status === status).length;
+    const queued = counted("queued");
+    const stoppedPart = down > 0 ? [{ long: this.count("not_running", down), icon: "mdi:docker", short: down, tone: "warns" }] : [];
+    const installing = units.filter((u3) => running(u3, followed));
+    if (installing.length > 0) {
+      const done2 = items.filter((item) => ["done", "failed", "not_run"].includes(item.status)).length;
+      return {
+        main: this.text("common.updating", { name: installing.map((u3) => u3.name).join(", ") }),
+        parts: [
+          ...items.length > 1 ? [{ long: `${done2 + 1}/${items.length}` }] : [],
+          ...queued > 0 ? [{ long: this.text("line.queued", { n: queued }), icon: "mdi:tray-full", short: queued }] : []
+        ]
+      };
+    }
+    const failed = units.filter((u3) => followed.get(u3.key)?.status === "failed");
+    if (failed.length > 0) {
+      const left = counted("not_run");
+      return {
+        main: this.text("common.failed", { name: failed.map((u3) => u3.name).join(", ") }),
+        parts: left > 0 ? [{ long: this.text("line.not_run", { n: left }), icon: "mdi:tray-full", short: left }] : []
+      };
+    }
+    const pending = units.filter((u3) => u3.pending);
+    const waiting = pending.length > 0 ? [{ long: pending.map((u3) => u3.name).join(", ") }] : [];
+    if (queue?.state === "stopped") {
+      return { main: this.text("common.queue_stopped"), parts: [...waiting, ...stoppedPart] };
+    }
+    if (pending.length > 0) {
+      return { main: this.text("line.pending", { n: pending.length }), parts: [...waiting, ...stoppedPart] };
+    }
+    const done = counted("done");
+    if (done > 0) {
+      return { main: this.text("line.done", { n: done }), parts: [{ long: this.text("common.all_current") }, ...stoppedPart] };
+    }
+    if (down > 0) {
+      const names = containers.filter(stopped).map((c4) => c4.name);
+      return { main: this.count("not_running", down), parts: [{ long: names.join(", ") }] };
+    }
+    const composed = new Set(containers.filter((c4) => c4.stack).map((c4) => `${c4.watcher}|${c4.stack}`)).size;
+    return {
+      main: this.text("common.all_current"),
+      parts: [
+        { long: this.count("containers", containers.length), icon: "mdi:docker", short: containers.length },
+        ...composed > 0 ? [{ long: this.count("projects", composed), minor: true }] : []
+      ]
+    };
+  }
+  /** Measures the line, as `measureLine()` says. */
+  fitLine() {
+    const fit = measureLine(this.renderRoot, this.lineFit);
+    if (fit.rest !== this.lineFit.rest || fit.label !== this.lineFit.label) {
+      this.lineFit = fit;
+    }
+  }
   /** The header: the icon and the title, or without a title the status line in its place, and the line under it. */
   header(icon, title, status, action) {
     if (this.untitled()) {
@@ -1794,9 +2075,9 @@ var WudQueueCard = class extends i4 {
     const text2 = this.text("common.current_count", { n: count });
     return b2`<div class="switch ${quiet ? "quiet" : ""}">
             <span class="switch-text" title=${text2}>${text2}</span>
-            <button class="show" aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleAll}>
-                ${this.text(this.open ? "common.hide" : "common.show")}
-            </button>
+            ${this.config?.read_only ? A : b2`<button class="show" aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleAll}>
+                          ${this.text(this.open ? "common.hide" : "common.show")}
+                      </button>`}
         </div>`;
   }
   /**
@@ -1929,7 +2210,7 @@ var WudQueueCard = class extends i4 {
                     >
                 </div>
                 <div class="end">
-                    ${installs ? b2`<button
+                    ${installs && !this.config?.read_only ? b2`<button
                                   class="install"
                                   ?disabled=${busy}
                                   title=${label}
@@ -2073,7 +2354,7 @@ var WudQueueCard = class extends i4 {
             ?disabled=${disabled || this.acting}
             @click=${action}
         >
-            <ha-icon icon=${icon}></ha-icon><span>${label}</span>
+            <ha-icon icon=${icon}></ha-icon><span class="look-line-label">${label}</span>
         </button>`;
   }
   call(service, data = {}) {
@@ -2140,6 +2421,7 @@ var WudQueueCard = class extends i4 {
   static get styles() {
     return [
       lookHeader,
+      lookLine,
       lookScroll,
       i`
                 /* A column held to its rows: the header and the bottom line stay put and the list scrolls. */
@@ -2188,21 +2470,49 @@ var WudQueueCard = class extends i4 {
                 }
 
                 /* The disc before the title takes the colour of the card's state. Green is for nothing to do. */
-                .hd-icon {
+                .hd-icon,
+                .line-tone {
                     --look-state: var(--success-color, #43a047);
                 }
 
-                .hd-icon.pending,
-                .hd-icon.running {
+                :is(.hd-icon, .line-tone):is(.pending, .running) {
                     --look-state: var(--wq-info);
                 }
 
-                .hd-icon.stopped {
+                :is(.hd-icon, .line-tone).stopped {
                     --look-state: var(--warning-color, #ffa600);
                 }
 
-                .hd-icon.failed {
+                :is(.hd-icon, .line-tone).failed {
                     --look-state: var(--error-color, #db4437);
+                }
+
+                /* The line says the card's status in the state's colour, as the disc beside it. Not named line, which
+                   when_quiet's line already is. */
+                .line-tone {
+                    color: var(--look-state);
+                }
+
+                .line-tone.muted {
+                    color: var(--secondary-text-color);
+                }
+
+                .as-line .warns {
+                    color: var(--warning-color, #ffa600);
+                }
+
+                /* On a narrow line the button is its icon, as the header's on a tight card. */
+                .look-line-iconic .action {
+                    width: 32px;
+                    height: 32px;
+                    padding: 0;
+                    border-radius: 50%;
+                    justify-content: center;
+                    --mdc-icon-size: 20px;
+                }
+
+                .look-line-iconic .action ha-icon {
+                    display: inline-flex;
                 }
 
                 /* With no title, the status line takes its place beside the icon, at its own size. */
@@ -2952,6 +3262,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], WudQueueCard.prototype, "tight", 2);
+__decorateClass([
+  r5()
+], WudQueueCard.prototype, "lineFit", 2);
 __decorateClass([
   r5()
 ], WudQueueCard.prototype, "beside", 2);

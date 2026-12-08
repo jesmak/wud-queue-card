@@ -77,16 +77,18 @@ version only at its next scheduled watch, and until then the card shows an insta
 
 ## Options
 
-| Name         | Type   | Description                                                                                                                                                                                           | Default                       |
-| ------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `type`       | string | `custom:wud-queue-card`                                                                                                                                                                               | required                      |
-| `title`      | string | Shown at the top of the card. Set to a space, or empty (`""`) in YAML, the card has none, and its status line takes the title's place beside the icon. Cleared in the editor, it is the default again | Docker containers, translated |
-| `device`     | string | The id of a WUD device, whose update entities the card shows                                                                                                                                          | every WUD update entity       |
-| `entities`   | list   | The update entities to show, instead of the card finding them                                                                                                                                         | found by the card             |
-| `exclude`    | list   | Update entities never shown, whether found or listed                                                                                                                                                  |                               |
-| `manual`     | list   | Update entities whose updates are made by hand. Their rows show the update with no install button, and the queue's Update all leaves them out                                                         |                               |
-| `when_quiet` | string | What the card shows while nothing is waiting. `groups` is a row for each compose project, `tiles` is four tiles of what there is over a line that opens the list, `line` is that line alone           | `groups`                      |
-| `list_rows`  | number | The list's greatest height in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes)). A longer list scrolls                                                | `4`                           |
+| Name         | Type    | Description                                                                                                                                                                                           | Default                       |
+| ------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `type`       | string  | `custom:wud-queue-card`                                                                                                                                                                               | required                      |
+| `layout`     | string  | `full`, or `line` for a single row ([Line](#line))                                                                                                                                                    | `full`                        |
+| `read_only`  | boolean | Nothing to tap, for a dashboard nobody touches, such as a kiosk. A row still opens its entity's dialog                                                                                                | `false`                       |
+| `title`      | string  | Shown at the top of the card. Set to a space, or empty (`""`) in YAML, the card has none, and its status line takes the title's place beside the icon. Cleared in the editor, it is the default again | Docker containers, translated |
+| `device`     | string  | The id of a WUD device, whose update entities the card shows                                                                                                                                          | every WUD update entity       |
+| `entities`   | list    | The update entities to show, instead of the card finding them                                                                                                                                         | found by the card             |
+| `exclude`    | list    | Update entities never shown, whether found or listed                                                                                                                                                  |                               |
+| `manual`     | list    | Update entities whose updates are made by hand. Their rows show the update with no install button, and the queue's Update all leaves them out                                                         |                               |
+| `when_quiet` | string  | What the card shows while nothing is waiting. `groups` is a row for each compose project, `tiles` is four tiles of what there is over a line that opens the list, `line` is that line alone           | `groups`                      |
+| `list_rows`  | number  | The list's greatest height in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes)). A longer list scrolls                                                | `4`                           |
 
 These are set in YAML only.
 
@@ -180,6 +182,21 @@ it, as it can when WUD notices a new version late.
 <img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/failed-dark.png#gh-dark-mode-only" width="490" alt="A queue stopped by a failure, the failed row red with the reason, the rows after it not installed, and Retry in the header">
 
 The queue's own README tells how it decides an install failed, and what its events carry.
+
+## Line
+
+<p>
+<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/line-light.png#gh-light-mode-only" width="400" alt="The line layout, one row saying which container is being updated, how far the queue is and the button that stops it">
+<img src="https://raw.githubusercontent.com/jesmak/wud-queue-card/main/docs/images/line-dark.png#gh-dark-mode-only" width="400" alt="The line layout, one row saying which container is being updated, how far the queue is and the button that stops it">
+</p>
+
+`layout: line` is always one row of a sections view, six columns wide at least, with no title. It says the card's
+status in words in the colour of its state, with the rest at its end. While all is up to date that is how many
+containers there are and in how many compose projects, and otherwise which ones wait, how far the queue is, what a
+failed run left undone or what isn't running. Where the words don't fit, counts that have an icon are shown as icons,
+and on the narrowest card the rest is left out. The queue's button is at the end, as in the header of the full card,
+and only its icon when its text would cut the status short. `when_quiet` and `list_rows` are not read, and the editor
+leaves them out.
 
 ## Sizes
 

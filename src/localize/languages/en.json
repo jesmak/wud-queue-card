@@ -9,6 +9,8 @@
         "invalid_height": "Invalid height. It must be a number of pixels, at least {min}.",
         "invalid_list_rows": "Invalid list_rows. It must be a whole number of at least 1.",
         "invalid_when_quiet": "Invalid when_quiet. It must be groups, tiles or line.",
+        "invalid_layout": "Invalid layout. It must be full or line.",
+        "invalid_read_only": "Invalid read_only. It must be true or false.",
         "no_entities": "No What's Up Docker update entities found",
         "all_current": "All up to date",
         "updating": "Updating {name}",
@@ -29,7 +31,15 @@
         "containers": "{n} containers",
         "containers_one": "{n} container",
         "not_running": "{n} containers not running",
-        "not_running_one": "{n} container not running"
+        "not_running_one": "{n} container not running",
+        "projects": "{n} projects",
+        "projects_one": "{n} project"
+    },
+    "line": {
+        "pending": "{n} waiting",
+        "queued": "{n} queued",
+        "not_run": "{n} not run",
+        "done": "{n} updated"
     },
     "tile": {
         "containers": "Containers",
@@ -54,6 +64,12 @@
         "timeout": "The update did not finish within half an hour. Check What's Up Docker's logs."
     },
     "editor": {
+        "layout": "Layout",
+        "layout_helper": "Full shows everything. Line is a single row with the card's status and its button.",
+        "layout_full": "Full",
+        "layout_line": "Line",
+        "read_only": "Read only",
+        "read_only_helper": "The card gets nothing to tap. Meant for a static dashboard, such as a kiosk screen without touch.",
         "title": "Title",
         "device": "What's Up Docker device",
         "device_helper": "Shows every update of the chosen WUD device. Leave empty to show the updates of all WUD devices.",
