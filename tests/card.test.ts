@@ -738,6 +738,29 @@ describe("with the WUD Queue integration", () => {
             expect(await say(withQueue(hass(quiet()), { items }))).toEqual(["2 päivitetty", "Kaikki ajan tasalla", "Kuittaa"]);
         });
 
+        it("says that the queue is stopped, with what waits", async () => {
+            expect(await say(withQueue(hass(), { state: "stopped", items: [] }))).toEqual([
+                "Jono pysäytetty",
+                "app, player, web, wud",
+                "Päivitä kaikki",
+            ]);
+        });
+
+        it("adds what isn't running after what waits", async () => {
+            const state = hass(
+                sample().map((e) => (e.entity_id === "update.media_db" ? { ...e, attributes: { ...e.attributes, status: "exited" } } : e)),
+            );
+            expect(await say(withQueue(state, { items: [] }))).toEqual([
+                "4 odottaa",
+                "app, player, web, wud · 1 kontti ei käynnissä",
+                "Päivitä kaikki",
+            ]);
+        });
+
+        it("hides the queue's button on a full read-only card too", async () => {
+            expect(shadow(await card(withQueue(hass(), { items: [] }), { read_only: true })).querySelector(".action")).toBeNull();
+        });
+
         it("has no button when read only", async () => {
             expect(await say(withQueue(hass(), { items: [] }), { read_only: true })).toEqual(["4 odottaa", "app, player, web, wud", null]);
         });
@@ -762,6 +785,22 @@ describe("the line layout", () => {
         expect(root.querySelector(".look-line-main")?.textContent?.trim()).toBe("Kaikki ajan tasalla");
         expect(root.querySelector(".look-rest-long")?.textContent?.replace(/\s+/g, " ").trim()).toBe("8 konttia · 4 projektia");
         expect(root.querySelector(".hd-icon.current")).not.toBeNull();
+    });
+
+    it("names what isn't running while nothing waits", async () => {
+        const state = quiet().map((e) =>
+            e.entity_id === "update.media_db" ? { ...e, attributes: { ...e.attributes, status: "exited" } } : e,
+        );
+        const root = shadow(await card(hass(state), { layout: "line" }));
+        expect(root.querySelector(".look-line-main")?.textContent?.trim()).toBe("1 kontti ei käynnissä");
+        expect(root.querySelector(".look-rest-long")?.textContent?.trim()).toBe("db");
+        expect(root.querySelector(".hd-icon.stopped")).not.toBeNull();
+    });
+
+    it("says what is being updated without the integration", async () => {
+        const root = shadow(await card(hass(withPlayer("1.4.0", "1.5.0", true)), { layout: "line" }));
+        expect(root.querySelector(".look-line-main")?.textContent?.trim()).toBe("Päivitetään player");
+        expect(root.querySelector(".hd-icon.running")).not.toBeNull();
     });
 
     it("says that none were found, quietly and with no disc", async () => {

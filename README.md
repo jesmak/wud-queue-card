@@ -81,7 +81,7 @@ version only at its next scheduled watch, and until then the card shows an insta
 | ------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
 | `type`       | string  | `custom:wud-queue-card`                                                                                                                                                                               | required                      |
 | `layout`     | string  | `full`, or `line` for a single row ([Line](#line))                                                                                                                                                    | `full`                        |
-| `read_only`  | boolean | Nothing to tap, for a dashboard nobody touches, such as a kiosk. A row still opens its entity's dialog                                                                                                | `false`                       |
+| `read_only`  | boolean | No buttons, for a dashboard nobody touches, such as a kiosk. A row still opens its entity's dialog                                                                                                    | `false`                       |
 | `title`      | string  | Shown at the top of the card. Set to a space, or empty (`""`) in YAML, the card has none, and its status line takes the title's place beside the icon. Cleared in the editor, it is the default again | Docker containers, translated |
 | `device`     | string  | The id of a WUD device, whose update entities the card shows                                                                                                                                          | every WUD update entity       |
 | `entities`   | list    | The update entities to show, instead of the card finding them                                                                                                                                         | found by the card             |
@@ -299,22 +299,22 @@ npm run check
 `npm run check` typechecks, lints, checks formatting, runs the tests and builds `dist/wud-queue-card.js`, which is
 the file the Marketplace installs and is committed to the repository.
 
-| Path                       | What it contains                                                               |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| `src/wud-queue-card.ts`    | The card itself                                                                |
-| `src/editor.ts`            | The visual editor                                                              |
-| `src/containers.ts`        | Reading WUD's update entities, grouping them, and following installs           |
-| `src/types.ts`             | The card's options and the shapes of what it shows                             |
-| `src/const.ts`             | The timings for following an install                                           |
-| `src/hass.ts`              | The few Home Assistant types the card needs                                    |
-| `src/list-size.ts`         | The card's and its list's height, shared with the author's other cards         |
-| `src/look.ts`              | The header and the scrolling list's look, shared with the author's other cards |
-| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards         |
-| `src/localize/localize.ts` | Finding the viewer's language and its texts                                    |
-| `scripts/build.mjs`        | The esbuild build                                                              |
-| `src/localize/languages/`  | The card's texts, one JSON file per language                                   |
-| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                       |
-| `tests/`                   | Tests, run with vitest                                                         |
+| Path                       | What it contains                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/wud-queue-card.ts`    | The card itself                                                                          |
+| `src/editor.ts`            | The visual editor                                                                        |
+| `src/containers.ts`        | Reading WUD's update entities, grouping them, and following installs                     |
+| `src/types.ts`             | The card's options and the shapes of what it shows                                       |
+| `src/const.ts`             | The timings for following an install                                                     |
+| `src/hass.ts`              | The few Home Assistant types the card needs                                              |
+| `src/list-size.ts`         | The card's and its list's height, shared with the author's other cards                   |
+| `src/look.ts`              | The header, the line and the scrolling list's look, shared with the author's other cards |
+| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards                   |
+| `src/localize/localize.ts` | Finding the viewer's language and its texts                                              |
+| `scripts/build.mjs`        | The esbuild build                                                                        |
+| `src/localize/languages/`  | The card's texts, one JSON file per language                                             |
+| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                                 |
+| `tests/`                   | Tests, run with vitest                                                                   |
 
 ## Contributing
 

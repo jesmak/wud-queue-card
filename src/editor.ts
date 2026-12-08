@@ -1,7 +1,7 @@
 /**
- * The card's visual editor: the title, which updates are shown (a WUD device, a list of update entities,
- * or every WUD update), the ones left out, what the card shows while nothing waits, and the list's greatest height.
- * The card's height in rows, for a view with no layout tab, and hiding the scrollbar are set in YAML only.
+ * The card's visual editor: the layout, the title, which updates are shown (a WUD device, a list of update entities,
+ * or every WUD update), the ones left out, what the card shows while nothing waits, the list's greatest height and read
+ * only. The line leaves out the title, what it shows while nothing waits and the list's height. The card's height in rows, for a view with no layout tab, and hiding the scrollbar are set in YAML only.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";

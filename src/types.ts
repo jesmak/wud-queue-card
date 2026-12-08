@@ -28,7 +28,7 @@ export interface WudQueueCardConfig extends LovelaceCardConfig, SizeConfig {
     hide_scrollbar?: boolean;
     /** The whole card, or a single row with its status. */
     layout?: Layout;
-    /** Nothing to tap, for a dashboard nobody touches. A row still opens its entity's dialog. */
+    /** No buttons, for a dashboard nobody touches. A row still opens its entity's dialog. */
     read_only?: boolean;
 }
 

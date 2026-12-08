@@ -897,7 +897,7 @@ var en_default = {
     layout_full: "Full",
     layout_line: "Line",
     read_only: "Read only",
-    read_only_helper: "The card gets nothing to tap. Meant for a static dashboard, such as a kiosk screen without touch.",
+    read_only_helper: "The card gets no buttons. Meant for a static dashboard, such as a kiosk screen without touch.",
     title: "Title",
     device: "What's Up Docker device",
     device_helper: "Shows every update of the chosen WUD device. Leave empty to show the updates of all WUD devices.",
@@ -988,7 +988,7 @@ var fi_default = {
     layout_full: "T\xE4ysi",
     layout_line: "Rivi",
     read_only: "Vain luku",
-    read_only_helper: "Kortille ei lis\xE4t\xE4 napautettavia elementtej\xE4. Tarkoitettu staattiselle kojelaudalle, esim. kioskin\xE4yt\xF6lle joka ei tue kosketusta.",
+    read_only_helper: "Kortille ei lis\xE4t\xE4 painikkeita. Tarkoitettu staattiselle kojelaudalle, esim. kioskin\xE4yt\xF6lle, joka ei tue kosketusta.",
     title: "Otsikko",
     device: "What's Up Docker -laite",
     device_helper: "N\xE4ytt\xE4\xE4 kaikki valitun WUD-laitteen p\xE4ivitykset. J\xE4t\xE4 tyhj\xE4ksi n\xE4ytt\xE4\xE4ksesi kaikkien WUD-laitteiden p\xE4ivitykset.",
@@ -1458,8 +1458,13 @@ var lookLine = /* @__PURE__ */ (() => i`
         margin-inline-end: 0;
     }
 
+    /* Hidden but still laid out, out of the flow at the row's end, so measureLine() can read the room it needs. */
     .look-line-iconic .look-line-label {
-        display: none;
+        position: absolute;
+        inset-inline-end: 0;
+        visibility: hidden;
+        white-space: nowrap;
+        pointer-events: none;
     }
 `)();
 function lineRest(parts, fit) {
@@ -1492,19 +1497,19 @@ function lineRest(parts, fit) {
     </span>`;
 }
 var SLACK_PX = 0.01;
+var LABEL_ROOM_PX = 24;
 function measureLine(root, drawn) {
   const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
   const empty = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
   const main = root.querySelector(".look-line-main");
   const text2 = root.querySelector(".look-line-label");
-  let label = drawn.label;
+  let label = true;
   if (text2 && main) {
-    if (label) {
-      text2.dataset.width = String(text2.offsetWidth);
+    if (drawn.label) {
       label = !cut(main);
     } else {
       const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
-      label = !cut(main) && free >= Number(text2.dataset.width ?? Infinity);
+      label = !cut(main) && free >= text2.offsetWidth + LABEL_ROOM_PX;
     }
   }
   const long = root.querySelector(".look-rest-long");

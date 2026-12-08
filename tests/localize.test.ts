@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { LANGUAGE_CODES, translate } from "../src/localize/localize";
+import { LAYOUTS, WHEN_QUIET } from "../src/types";
 
 // The tests run from the repository root.
 const FOLDER = join(process.cwd(), "src", "localize", "languages");
@@ -37,14 +38,21 @@ describe("languages", () => {
         const named = readdirSync(source)
             .filter((file) => file.endsWith(".ts"))
             .flatMap((file) => [
-                ...readFileSync(join(source, file), "utf8").matchAll(/"((?:common|editor|error|status|tile)\.[a-z_0-9]+)"/g),
+                ...readFileSync(join(source, file), "utf8").matchAll(/"((?:common|editor|error|line|status|tile)\.[a-z_0-9]+)"/g),
             ])
             .map((match) => match[1]);
         expect(named.length).toBeGreaterThan(20);
-        // The keys put together from parts: a row's status pill (a pending row has its button instead) and a failure's reason
+        // The keys put together from parts: a row's status pill (a pending row has its button instead), a failure's reason,
+        // a count with its noun, and the editor's labels and choices.
         const built = [
             ...["queued", "running", "done", "failed", "not_run", "manual"].map((status) => `status.${status}`),
             ...["service", "start", "version", "timeout"].map((reason) => `error.${reason}`),
+            ...["containers", "not_running", "projects"].flatMap((noun) => [`common.${noun}`, `common.${noun}_one`]),
+            ...["layout", "title", "device", "entities", "exclude", "manual", "when_quiet", "list_rows", "read_only"].map(
+                (field) => `editor.${field}`,
+            ),
+            ...LAYOUTS.map((layout) => `editor.layout_${layout}`),
+            ...WHEN_QUIET.map((mode) => `editor.when_quiet_${mode}`),
         ];
         const missing = [...new Set([...named, ...built])].filter((key) => !english.includes(key));
         expect(missing).toEqual([]);
