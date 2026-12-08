@@ -44,8 +44,9 @@ import {
     wholeRows,
 } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { lookHeader, lookScroll, markBar, revealIn } from "./look";
-import { WHEN_QUIET } from "./types";
+import { lineRest, lookHeader, lookLine, lookScroll, markBar, measureLine, revealIn } from "./look";
+import type { LineFit, LinePart } from "./look";
+import { LAYOUTS, WHEN_QUIET } from "./types";
 import type { Container, Project, Queue, Unit, WudQueueCardConfig } from "./types";
 
 console.info(
@@ -151,6 +152,8 @@ export class WudQueueCard extends LitElement {
     @state() private narrow = false;
     /** Whether the header's button is only its icon, as its text would cut the title short. */
     @state() private tight = false;
+    /** How the line fits its width, as `measureLine()` measured it. */
+    @state() private lineFit: LineFit = { rest: "words", label: true };
     /** As last measured, whether the waiting rows' versions fit beside their names. */
     @state() private beside = false;
     private frame?: number;
@@ -213,6 +216,12 @@ export class WudQueueCard extends LitElement {
         if (config.when_quiet !== undefined && !WHEN_QUIET.includes(config.when_quiet)) {
             throw error("common.invalid_when_quiet");
         }
+        if (config.layout != null && !LAYOUTS.includes(config.layout)) {
+            throw error("common.invalid_layout");
+        }
+        if (config.read_only != null && typeof config.read_only !== "boolean") {
+            throw error("common.invalid_read_only");
+        }
         // A quoted "false" would otherwise count as set, and a number as a title or a device would fail later.
         const typed = (value: unknown, type: string): boolean => value === undefined || value === null || typeof value === type;
         if (!typed(config.hide_scrollbar, "boolean") || !typed(config.title, "string") || !typed(config.device, "string")) {
@@ -222,13 +231,16 @@ export class WudQueueCard extends LitElement {
     }
 
     public getCardSize(): number {
-        return cardSize(this.config ?? {});
+        return this.config?.layout === "line" ? 2 : cardSize(this.config ?? {});
     }
 
     // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row
     // has too little room left for its name beside its icon and its button. With no rows or height of its own the card
-    // follows its content, which the layout tab calls automatic.
+    // follows its content, which the layout tab calls automatic. The line is always one row, and six columns are enough.
     public getGridOptions(): Record<string, unknown> {
+        if (this.config?.layout === "line") {
+            return { columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 };
+        }
         const rows = gridRows(this.config ?? {});
         return { columns: 12, min_columns: 9, min_rows: MIN_ROWS, ...(rows === undefined ? {} : { rows }) };
     }
@@ -268,6 +280,10 @@ export class WudQueueCard extends LitElement {
             const width = this.renderRoot.querySelector<HTMLElement>("ha-card")?.offsetWidth ?? 0;
             if (width > 0 && width < NARROW_PX !== this.narrow) {
                 this.narrow = !this.narrow;
+                return;
+            }
+            if (this.config?.layout === "line") {
+                this.fitLine();
                 return;
             }
             if (!this.measureAction()) {
@@ -537,7 +553,11 @@ export class WudQueueCard extends LitElement {
         }
         const projects = this.projectList;
         const title = this.config.title ?? this.text("common.title");
+        const line = this.config.layout === "line";
         if (projects.length === 0) {
+            if (line) {
+                return this.renderLine(undefined, nothing, { main: this.text("common.no_entities"), parts: [] });
+            }
             return html`<ha-card style=${this.cardStyle()}>
                 <div class="look-header hd"><div class="look-title hd-title" title=${title}>${title}</div></div>
                 <div class="message">${this.text("common.no_entities")}</div>
@@ -573,7 +593,10 @@ export class WudQueueCard extends LitElement {
         const icon = html`<span class="look-disc hd-icon ${state}"
             ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
         ></span>`;
-        const action = queue ? this.queueAction(queue, pendingUnits, followed) : nothing;
+        const action = queue && !this.config.read_only ? this.queueAction(queue, pendingUnits, followed) : nothing;
+        if (line) {
+            return this.renderLine(state, action, this.lineParts(projects, pendingUnits, followed, queue, down));
+        }
         const card = (content: unknown) =>
             html`<ha-card class=${this.cardClass()} style=${this.cardStyle()} @transitionend=${this.slid}>
                 ${this.header(icon, title, status, action)} ${queue && queue.items.length > 0 ? this.progress(queue) : nothing} ${content}
@@ -608,6 +631,101 @@ export class WudQueueCard extends LitElement {
         );
     }
 
+    /**
+     * The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. Without
+     * a state, as when no entity was found, it has no disc and says so quietly, as the full card does.
+     */
+    private renderLine(
+        state: HeaderState | undefined,
+        action: unknown,
+        { main, parts }: { main: string; parts: LinePart[] },
+    ): TemplateResult {
+        const classes = ["as-line", "look-line", `look-fit-${this.lineFit.rest}`, this.lineFit.label ? "" : "look-line-iconic"];
+        return html`<ha-card class=${classes.join(" ")}>
+            ${
+                state
+                    ? html`<span class="look-disc hd-icon ${state}"
+                          ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
+                      ></span>`
+                    : nothing
+            }
+            <span class="look-line-main line-tone ${state ?? "muted"}" title=${main}>${main}</span>
+            ${lineRest(parts, this.lineFit)} ${action}
+        </ha-card>`;
+    }
+
+    /**
+     * What the line says, as the status line does: what is being updated and how far the queue is, what failed and what
+     * the run left, what waits and which, what isn't running, or that all is up to date, how many containers there are
+     * and in how many compose projects.
+     */
+    private lineParts(
+        projects: Project[],
+        units: Unit[],
+        followed: Map<string, Followed>,
+        queue: Queue | undefined,
+        down: number,
+    ): { main: string; parts: LinePart[] } {
+        const containers = projects.flatMap((p) => p.units.flatMap((u) => u.containers));
+        const items = queue?.items ?? [];
+        const counted = (status: string) => items.filter((item) => item.status === status).length;
+        const queued = counted("queued");
+        const stoppedPart: LinePart[] =
+            down > 0 ? [{ long: this.count("not_running", down), icon: "mdi:docker", short: down, tone: "warns" }] : [];
+        const installing = units.filter((u) => running(u, followed));
+        if (installing.length > 0) {
+            const done = items.filter((item) => ["done", "failed", "not_run"].includes(item.status)).length;
+            return {
+                main: this.text("common.updating", { name: installing.map((u) => u.name).join(", ") }),
+                parts: [
+                    ...(items.length > 1 ? [{ long: `${done + 1}/${items.length}` }] : []),
+                    ...(queued > 0 ? [{ long: this.text("line.queued", { n: queued }), icon: "mdi:tray-full", short: queued }] : []),
+                ],
+            };
+        }
+        const failed = units.filter((u) => followed.get(u.key)?.status === "failed");
+        if (failed.length > 0) {
+            const left = counted("not_run");
+            return {
+                main: this.text("common.failed", { name: failed.map((u) => u.name).join(", ") }),
+                parts: left > 0 ? [{ long: this.text("line.not_run", { n: left }), icon: "mdi:tray-full", short: left }] : [],
+            };
+        }
+        const pending = units.filter((u) => u.pending);
+        // The names have no icon form: their count would only repeat the one the line starts with.
+        const waiting: LinePart[] = pending.length > 0 ? [{ long: pending.map((u) => u.name).join(", ") }] : [];
+        if (queue?.state === "stopped") {
+            return { main: this.text("common.queue_stopped"), parts: [...waiting, ...stoppedPart] };
+        }
+        if (pending.length > 0) {
+            return { main: this.text("line.pending", { n: pending.length }), parts: [...waiting, ...stoppedPart] };
+        }
+        const done = counted("done");
+        if (done > 0) {
+            return { main: this.text("line.done", { n: done }), parts: [{ long: this.text("common.all_current") }, ...stoppedPart] };
+        }
+        if (down > 0) {
+            const names = containers.filter(stopped).map((c) => c.name);
+            return { main: this.count("not_running", down), parts: [{ long: names.join(", ") }] };
+        }
+        const composed = new Set(containers.filter((c) => c.stack).map((c) => `${c.watcher}|${c.stack}`)).size;
+        return {
+            main: this.text("common.all_current"),
+            parts: [
+                { long: this.count("containers", containers.length), icon: "mdi:docker", short: containers.length },
+                ...(composed > 0 ? [{ long: this.count("projects", composed), minor: true }] : []),
+            ],
+        };
+    }
+
+    /** Measures the line, as `measureLine()` says. */
+    private fitLine(): void {
+        const fit = measureLine(this.renderRoot, this.lineFit);
+        if (fit.rest !== this.lineFit.rest || fit.label !== this.lineFit.label) {
+            this.lineFit = fit;
+        }
+    }
+
     /** The header: the icon and the title, or without a title the status line in its place, and the line under it. */
     private header(icon: TemplateResult, title: string, status: string, action: unknown): TemplateResult {
         if (this.untitled()) {
@@ -630,9 +748,13 @@ export class WudQueueCard extends LitElement {
         const text = this.text("common.current_count", { n: count });
         return html`<div class="switch ${quiet ? "quiet" : ""}">
             <span class="switch-text" title=${text}>${text}</span>
-            <button class="show" aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleAll}>
-                ${this.text(this.open ? "common.hide" : "common.show")}
-            </button>
+            ${
+                this.config?.read_only
+                    ? nothing
+                    : html`<button class="show" aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleAll}>
+                          ${this.text(this.open ? "common.hide" : "common.show")}
+                      </button>`
+            }
         </div>`;
     }
 
@@ -799,7 +921,7 @@ export class WudQueueCard extends LitElement {
                 </div>
                 <div class="end">
                     ${
-                        installs
+                        installs && !this.config?.read_only
                             ? html`<button
                                   class="install"
                                   ?disabled=${busy}
@@ -969,7 +1091,7 @@ export class WudQueueCard extends LitElement {
             ?disabled=${disabled || this.acting}
             @click=${action}
         >
-            <ha-icon icon=${icon}></ha-icon><span>${label}</span>
+            <ha-icon icon=${icon}></ha-icon><span class="look-line-label">${label}</span>
         </button>`;
     }
 
@@ -1052,6 +1174,7 @@ export class WudQueueCard extends LitElement {
     static get styles(): CSSResultGroup {
         return [
             lookHeader,
+            lookLine,
             lookScroll,
             css`
                 /* A column held to its rows: the header and the bottom line stay put and the list scrolls. */
@@ -1100,21 +1223,49 @@ export class WudQueueCard extends LitElement {
                 }
 
                 /* The disc before the title takes the colour of the card's state. Green is for nothing to do. */
-                .hd-icon {
+                .hd-icon,
+                .line-tone {
                     --look-state: var(--success-color, #43a047);
                 }
 
-                .hd-icon.pending,
-                .hd-icon.running {
+                :is(.hd-icon, .line-tone):is(.pending, .running) {
                     --look-state: var(--wq-info);
                 }
 
-                .hd-icon.stopped {
+                :is(.hd-icon, .line-tone).stopped {
                     --look-state: var(--warning-color, #ffa600);
                 }
 
-                .hd-icon.failed {
+                :is(.hd-icon, .line-tone).failed {
                     --look-state: var(--error-color, #db4437);
+                }
+
+                /* The line says the card's status in the state's colour, as the disc beside it. Not named line, which
+                   when_quiet's line already is. */
+                .line-tone {
+                    color: var(--look-state);
+                }
+
+                .line-tone.muted {
+                    color: var(--secondary-text-color);
+                }
+
+                .as-line .warns {
+                    color: var(--warning-color, #ffa600);
+                }
+
+                /* On a narrow line the button is its icon, as the header's on a tight card. */
+                .look-line-iconic .action {
+                    width: 32px;
+                    height: 32px;
+                    padding: 0;
+                    border-radius: 50%;
+                    justify-content: center;
+                    --mdc-icon-size: 20px;
+                }
+
+                .look-line-iconic .action ha-icon {
+                    display: inline-flex;
                 }
 
                 /* With no title, the status line takes its place beside the icon, at its own size. */

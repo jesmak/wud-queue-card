@@ -695,4 +695,123 @@ describe("with the WUD Queue integration", () => {
         expect(row(root, "player")?.querySelector(".pill.failed")).not.toBeNull();
         expect(root.querySelector(".errline")).toBeNull();
     });
+
+    describe("in the line layout", () => {
+        const say = async (state: HomeAssistant, config: Partial<WudQueueCardConfig> = {}) => {
+            const root = shadow(await card(state, { layout: "line", ...config }));
+            const text = (selector: string) => root.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
+            return [text(".look-line-main"), text(".look-rest-long"), text(".action")];
+        };
+
+        it("says what waits, and which, with Update all", async () => {
+            expect(await say(withQueue(hass(), { items: [] }))).toEqual(["4 odottaa", "app, player, web, wud", "Päivitä kaikki"]);
+        });
+
+        it("says what is being updated and how far the queue is, with the button that stops it", async () => {
+            const items = [
+                item("player", "running", ["update.media_player"]),
+                item("alpha", "queued", ["update.alpha_app"]),
+                item("web", "queued", ["update.web_site_a"]),
+            ];
+            expect(await say(withQueue(hass(), { state: "running", items }))).toEqual([
+                "Päivitetään player",
+                "1/3 · 2 jonossa",
+                "Pysäytä jono",
+            ]);
+        });
+
+        it("says what failed and what the run left, with Retry", async () => {
+            const items = [
+                item("player", "failed", ["update.media_player"]),
+                item("alpha", "not_run", ["update.alpha_app"]),
+                item("web", "not_run", ["update.web_site_a"]),
+            ];
+            expect(await say(withQueue(hass(), { state: "failed", items }))).toEqual([
+                "player ei päivittynyt",
+                "2 ei ajettu",
+                "Yritä uudelleen",
+            ]);
+        });
+
+        it("says how many were updated once the run is done, with Clear", async () => {
+            const items = [item("player", "done", ["update.media_player"]), item("alpha", "done", ["update.alpha_app"])];
+            expect(await say(withQueue(hass(quiet()), { items }))).toEqual(["2 päivitetty", "Kaikki ajan tasalla", "Kuittaa"]);
+        });
+
+        it("has no button when read only", async () => {
+            expect(await say(withQueue(hass(), { items: [] }), { read_only: true })).toEqual(["4 odottaa", "app, player, web, wud", null]);
+        });
+    });
+});
+
+/** Every container up to date. */
+function quiet() {
+    return sample().map((e) => ({ ...e, state: "off", attributes: { ...e.attributes, latest_version: e.attributes.installed_version } }));
+}
+
+describe("the line layout", () => {
+    it("is one row, at least six columns wide", async () => {
+        const element = await card(hass(), { layout: "line" });
+        expect(element.getGridOptions()).toEqual({ columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 });
+        expect(element.getCardSize()).toBe(2);
+        expect(shadow(element).querySelector(".look-title")).toBeNull();
+    });
+
+    it("says all is up to date, with how many containers there are and in how many projects", async () => {
+        const root = shadow(await card(hass(quiet()), { layout: "line" }));
+        expect(root.querySelector(".look-line-main")?.textContent?.trim()).toBe("Kaikki ajan tasalla");
+        expect(root.querySelector(".look-rest-long")?.textContent?.replace(/\s+/g, " ").trim()).toBe("8 konttia · 4 projektia");
+        expect(root.querySelector(".hd-icon.current")).not.toBeNull();
+    });
+
+    it("says that none were found, quietly and with no disc", async () => {
+        const root = shadow(await card(hass([]), { layout: "line" }));
+        expect(root.querySelector(".look-line-main.muted")?.textContent?.trim()).toBe(
+            "What's Up Dockerin päivitysentiteettejä ei löytynyt",
+        );
+        expect(root.querySelector(".hd-icon")).toBeNull();
+    });
+
+    it("refuses an unknown layout and a read_only that isn't true or false", () => {
+        const element = document.createElement("wud-queue-card") as WudQueueCard;
+        expect(() => element.setConfig({ type: "custom:wud-queue-card", layout: "compact" } as never)).toThrow(/layout/);
+        expect(() => element.setConfig({ type: "custom:wud-queue-card", read_only: "yes" } as never)).toThrow(/read_only/);
+    });
+
+    it("leaves the title, when_quiet and list_rows out of the editor, and the defaults out of the YAML", async () => {
+        const editor = document.createElement("wud-queue-card-editor") as HTMLElement & {
+            hass: HomeAssistant;
+            setConfig(config: WudQueueCardConfig): void;
+            updateComplete: Promise<boolean>;
+        };
+        editor.hass = hass();
+        editor.setConfig({ type: "custom:wud-queue-card", layout: "line" });
+        document.body.append(editor);
+        await editor.updateComplete;
+        const form = editor.shadowRoot?.querySelector("ha-form") as unknown as { schema: { name: string }[] };
+        const fields = form.schema.map((entry) => entry.name);
+        expect(fields).toContain("read_only");
+        expect(fields).not.toContain("title");
+        expect(fields).not.toContain("when_quiet");
+        expect(fields).not.toContain("list_rows");
+
+        const changed: unknown[] = [];
+        editor.addEventListener("config-changed", (event) => changed.push((event as CustomEvent).detail.config));
+        (editor.shadowRoot?.querySelector("ha-form") as HTMLElement).dispatchEvent(
+            new CustomEvent("value-changed", { detail: { value: { type: "custom:wud-queue-card", layout: "full", read_only: false } } }),
+        );
+        expect(changed).toEqual([{ type: "custom:wud-queue-card" }]);
+    });
+});
+
+describe("read_only", () => {
+    it("hides each row's install button and the Show button, while the rows are still listed", async () => {
+        const plain = shadow(await card(hass()));
+        expect(plain.querySelector("button.install")).not.toBeNull();
+        expect(plain.querySelector("button.show")).not.toBeNull();
+        const root = shadow(await card(hass(), { read_only: true }));
+        expect(root.querySelector("button.install")).toBeNull();
+        expect(root.querySelector("button.show")).toBeNull();
+        expect(row(root, "player")).toBeDefined();
+    });
 });
