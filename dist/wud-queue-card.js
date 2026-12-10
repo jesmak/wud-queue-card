@@ -873,8 +873,7 @@ var en_default = {
     containers: "Containers",
     projects: "Compose projects",
     not_running: "Not running",
-    oldest_image: "Oldest image",
-    oldest_image_of: "Oldest image, {name}"
+    oldest_image: "Oldest image"
   },
   status: {
     stopped: "Not running",
@@ -964,8 +963,7 @@ var fi_default = {
     containers: "Kontteja",
     projects: "Compose-projekteja",
     not_running: "Ei k\xE4ynniss\xE4",
-    oldest_image: "Vanhin image",
-    oldest_image_of: "Vanhin image, {name}"
+    oldest_image: "Vanhin image"
   },
   status: {
     stopped: "Ei k\xE4ynniss\xE4",
@@ -2098,13 +2096,13 @@ var WudQueueCard = class extends i4 {
                 <div class="tile-name" title=${name}>${name}</div>
                 <div class="tile-value">${value}</div>
             </div>`;
+    const age = oldest ? b2`<span class="tile-pair"
+                  ><span class="tile-line" title=${oldest.name}>${oldest.name}</span
+                  ><span class="tile-line">${this.age(oldest.created)}</span></span
+              >` : "\u2013";
     return b2`<div class="tiles">
             ${tile(containers.length, this.text("tile.containers"))} ${tile(projects, this.text("tile.projects"))}
-            ${tile(down, this.text("tile.not_running"), down > 0)}
-            ${tile(
-      oldest ? this.age(oldest.created) : "\u2013",
-      oldest ? this.text("tile.oldest_image_of", { name: oldest.name }) : this.text("tile.oldest_image")
-    )}
+            ${tile(down, this.text("tile.not_running"), down > 0)} ${tile(age, this.text("tile.oldest_image"))}
         </div>`;
   }
   /** A count with its noun, which takes the singular for one. */
@@ -2632,6 +2630,23 @@ var WudQueueCard = class extends i4 {
                 .tile-value {
                     font-size: 24px;
                     line-height: 30px;
+                }
+
+                /* Two lines in the 30 px of one value, both in the text colour. */
+                .tile-pair {
+                    display: flex;
+                    flex-direction: column;
+                    min-width: 0;
+                    font-size: 13px;
+                    line-height: 15px;
+                    color: var(--primary-text-color);
+                }
+
+                .tile-line {
+                    min-width: 0;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
 
                 .tile.warns .tile-value {

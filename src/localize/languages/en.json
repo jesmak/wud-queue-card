@@ -45,8 +45,7 @@
         "containers": "Containers",
         "projects": "Compose projects",
         "not_running": "Not running",
-        "oldest_image": "Oldest image",
-        "oldest_image_of": "Oldest image, {name}"
+        "oldest_image": "Oldest image"
     },
     "status": {
         "stopped": "Not running",

@@ -769,18 +769,21 @@ export class WudQueueCard extends LitElement {
         const oldest = containers
             .filter((c) => Date.parse(c.created) >= DOCKER_EPOCH)
             .sort((a, b) => Date.parse(a.created) - Date.parse(b.created))[0];
-        const tile = (value: string | number, name: string, warns = false) =>
+        const tile = (value: string | number | TemplateResult, name: string, warns = false) =>
             html`<div class="tile ${warns ? "warns" : ""}">
                 <div class="tile-name" title=${name}>${name}</div>
                 <div class="tile-value">${value}</div>
             </div>`;
+        // The oldest image's name seldom fits beside its age, so the two are lines of their own in the value's height.
+        const age = oldest
+            ? html`<span class="tile-pair"
+                  ><span class="tile-line" title=${oldest.name}>${oldest.name}</span
+                  ><span class="tile-line">${this.age(oldest.created)}</span></span
+              >`
+            : "–";
         return html`<div class="tiles">
             ${tile(containers.length, this.text("tile.containers"))} ${tile(projects, this.text("tile.projects"))}
-            ${tile(down, this.text("tile.not_running"), down > 0)}
-            ${tile(
-                oldest ? this.age(oldest.created) : "–",
-                oldest ? this.text("tile.oldest_image_of", { name: oldest.name }) : this.text("tile.oldest_image"),
-            )}
+            ${tile(down, this.text("tile.not_running"), down > 0)} ${tile(age, this.text("tile.oldest_image"))}
         </div>`;
     }
 
@@ -1380,6 +1383,23 @@ export class WudQueueCard extends LitElement {
                 .tile-value {
                     font-size: 24px;
                     line-height: 30px;
+                }
+
+                /* Two lines in the 30 px of one value, both in the text colour. */
+                .tile-pair {
+                    display: flex;
+                    flex-direction: column;
+                    min-width: 0;
+                    font-size: 13px;
+                    line-height: 15px;
+                    color: var(--primary-text-color);
+                }
+
+                .tile-line {
+                    min-width: 0;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
 
                 .tile.warns .tile-value {
