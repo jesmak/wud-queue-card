@@ -8,6 +8,7 @@ import type { TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 import { wudEntities } from "./containers";
+import { dropdown, helperOf, layoutField, listRowsField } from "./editor-parts";
 import type { HomeAssistant } from "./hass";
 import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
@@ -23,11 +24,7 @@ function schema(hass: HomeAssistant, config: WudQueueCardConfig, text: (key: str
     // The line has no title, and while nothing waits it says so in words, whatever when_quiet says.
     const line = config.layout === "line";
     return [
-        {
-            name: "layout",
-            required: true,
-            selector: { select: { mode: "dropdown", options: LAYOUTS.map((value) => ({ value, label: text(`editor.layout_${value}`) })) } },
-        },
+        layoutField(LAYOUTS, text),
         ...(line ? [] : [{ name: "title", selector: { text: {} } }]),
         // WUD reaches Home Assistant over MQTT; its devices are the ones that own WUD's update entities.
         {
@@ -37,22 +34,8 @@ function schema(hass: HomeAssistant, config: WudQueueCardConfig, text: (key: str
         { name: "entities", selector: { entity: { multiple: true, include_entities: entities } } },
         { name: "exclude", selector: { entity: { multiple: true, include_entities: entities } } },
         { name: "manual", selector: { entity: { multiple: true, include_entities: entities } } },
-        ...(line
-            ? []
-            : [
-                  {
-                      name: "when_quiet",
-                      required: true,
-                      selector: {
-                          select: {
-                              mode: "dropdown",
-                              options: WHEN_QUIET.map((value) => ({ value, label: text(`editor.when_quiet_${value}`) })),
-                          },
-                      },
-                  },
-              ]),
-        // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
-        ...(line || heightStyle(config, "grid") ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]),
+        ...(line ? [] : [dropdown("when_quiet", WHEN_QUIET, text)]),
+        ...listRowsField(line || heightStyle(config, "grid") !== ""),
         { name: "read_only", selector: { boolean: {} } },
     ];
 }
@@ -95,7 +78,8 @@ export class WudQueueCardEditor extends LitElement {
         if (!config.read_only) delete config.read_only;
         if (config.list_rows == null || config.list_rows === DEFAULT_LIST_ROWS) delete config.list_rows;
         // Whatever is emptied is left out, so the configuration stays short.
-        // An empty title stays: it is how the card is set to have none.
+        // A title of a space stays, as it is how the card is set to have none, and so does an empty one written in YAML.
+        // Home Assistant leaves out a title cleared in the form, which brings the default back.
         if (config.title == null) delete config.title;
         for (const key of ["device", "entities", "exclude", "manual"] as const) {
             const value = config[key];
@@ -111,9 +95,7 @@ export class WudQueueCardEditor extends LitElement {
     }
 
     private helper(name: string): string | undefined {
-        const key = `editor.${name}_helper`;
-        const helper = translate(this.language(), key);
-        return helper === key ? undefined : helper;
+        return helperOf((key) => this.text(key), name);
     }
 
     private language(): string {

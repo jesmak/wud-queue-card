@@ -762,6 +762,26 @@ function retryable(hass, queue) {
   return queue.items.some((item) => item.status !== "done" && item.entities.some((e5) => hass.states[e5.entity_id]?.state === "on"));
 }
 
+// src/editor-parts.ts
+function helperOf(text2, name) {
+  const key = `editor.${name}_helper`;
+  const helper = text2(key);
+  return helper === key ? void 0 : helper;
+}
+function dropdown(name, values, text2) {
+  return {
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text2(`editor.${name}_${value}`) })) } }
+  };
+}
+function layoutField(layouts, text2) {
+  return dropdown("layout", layouts, text2);
+}
+function listRowsField(held) {
+  return held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, step: 1, mode: "box" } } }];
+}
+
 // src/list-size.ts
 var ROW_PX = 56;
 var ROW_GAP_PX = 8;
@@ -898,6 +918,7 @@ var en_default = {
     read_only: "Read only",
     read_only_helper: "The card gets no buttons. Meant for a static dashboard, such as a kiosk screen without touch.",
     title: "Title",
+    title_helper: "Left empty, the title shown is Docker containers. If a space is set as its content, the title is hidden.",
     device: "What's Up Docker device",
     device_helper: "Shows every update of the chosen WUD device. Leave empty to show the updates of all WUD devices.",
     entities: "Containers",
@@ -911,7 +932,7 @@ var en_default = {
     when_quiet_tiles: "Tiles of what there is",
     when_quiet_line: "One line",
     list_rows: "Greatest height of the list, in rows",
-    list_rows_helper: "The rows are those of a sections view. Meant for a card whose height adjusts by itself. With this you can limit how tall the card gets."
+    list_rows_helper: "Rows mean the rows of a sections view. A list longer than this scrolls."
   }
 };
 
@@ -988,6 +1009,7 @@ var fi_default = {
     read_only: "Vain luku",
     read_only_helper: "Kortille ei lis\xE4t\xE4 painikkeita. Tarkoitettu staattiselle kojelaudalle, esim. kioskin\xE4yt\xF6lle, joka ei tue kosketusta.",
     title: "Otsikko",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n Docker-kontit. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
     device: "What's Up Docker -laite",
     device_helper: "N\xE4ytt\xE4\xE4 kaikki valitun WUD-laitteen p\xE4ivitykset. J\xE4t\xE4 tyhj\xE4ksi n\xE4ytt\xE4\xE4ksesi kaikkien WUD-laitteiden p\xE4ivitykset.",
     entities: "Kontit",
@@ -1001,7 +1023,7 @@ var fi_default = {
     when_quiet_tiles: "Laatat siit\xE4, mit\xE4 on",
     when_quiet_line: "Yksi rivi",
     list_rows: "Listan suurin korkeus rivein\xE4",
-    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivik\xE4sitett\xE4. Tarkoitettu k\xE4ytett\xE4v\xE4ksi, kun kortin korkeus s\xE4\xE4tyy automaattisesti. T\xE4ll\xE4 asetuksella voit rajoittaa kortin enimm\xE4iskorkeutta."
+    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4. T\xE4t\xE4 pidempi lista vierii."
   }
 };
 
@@ -1048,11 +1070,7 @@ function schema(hass, config, text2) {
   const entities = wudEntities(hass);
   const line = config.layout === "line";
   return [
-    {
-      name: "layout",
-      required: true,
-      selector: { select: { mode: "dropdown", options: LAYOUTS.map((value) => ({ value, label: text2(`editor.layout_${value}`) })) } }
-    },
+    layoutField(LAYOUTS, text2),
     ...line ? [] : [{ name: "title", selector: { text: {} } }],
     // WUD reaches Home Assistant over MQTT; its devices are the ones that own WUD's update entities.
     {
@@ -1062,20 +1080,8 @@ function schema(hass, config, text2) {
     { name: "entities", selector: { entity: { multiple: true, include_entities: entities } } },
     { name: "exclude", selector: { entity: { multiple: true, include_entities: entities } } },
     { name: "manual", selector: { entity: { multiple: true, include_entities: entities } } },
-    ...line ? [] : [
-      {
-        name: "when_quiet",
-        required: true,
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: WHEN_QUIET.map((value) => ({ value, label: text2(`editor.when_quiet_${value}`) }))
-          }
-        }
-      }
-    ],
-    // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
-    ...line || heightStyle(config, "grid") ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }],
+    ...line ? [] : [dropdown("when_quiet", WHEN_QUIET, text2)],
+    ...listRowsField(line || heightStyle(config, "grid") !== ""),
     { name: "read_only", selector: { boolean: {} } }
   ];
 }
@@ -1126,9 +1132,7 @@ var WudQueueCardEditor = class extends i4 {
     return translate(this.language(), key);
   }
   helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
+    return helperOf((key) => this.text(key), name);
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();

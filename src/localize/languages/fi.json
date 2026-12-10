@@ -70,6 +70,7 @@
         "read_only": "Vain luku",
         "read_only_helper": "Kortille ei lisätä painikkeita. Tarkoitettu staattiselle kojelaudalle, esim. kioskinäytölle, joka ei tue kosketusta.",
         "title": "Otsikko",
+        "title_helper": "Tyhjäksi jätettynä otsikkona näytetään Docker-kontit. Jos sisällöksi asetetaan välilyönti, otsikko piilotetaan.",
         "device": "What's Up Docker -laite",
         "device_helper": "Näyttää kaikki valitun WUD-laitteen päivitykset. Jätä tyhjäksi näyttääksesi kaikkien WUD-laitteiden päivitykset.",
         "entities": "Kontit",
@@ -83,6 +84,6 @@
         "when_quiet_tiles": "Laatat siitä, mitä on",
         "when_quiet_line": "Yksi rivi",
         "list_rows": "Listan suurin korkeus riveinä",
-        "list_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivikäsitettä. Tarkoitettu käytettäväksi, kun kortin korkeus säätyy automaattisesti. Tällä asetuksella voit rajoittaa kortin enimmäiskorkeutta."
+        "list_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivejä. Tätä pidempi lista vierii."
     }
 }
