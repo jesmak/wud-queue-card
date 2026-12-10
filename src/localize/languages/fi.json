@@ -45,8 +45,7 @@
         "containers": "Kontteja",
         "projects": "Compose-projekteja",
         "not_running": "Ei käynnissä",
-        "oldest_image": "Vanhin image",
-        "oldest_image_of": "Vanhin image, {name}"
+        "oldest_image": "Vanhin image"
     },
     "status": {
         "stopped": "Ei käynnissä",

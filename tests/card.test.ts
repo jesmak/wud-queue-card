@@ -275,8 +275,9 @@ describe("while nothing waits", () => {
         ];
         const root = shadow(await card(hass(list), { when_quiet: "tiles" }));
         const tile = [...root.querySelectorAll(".tile")].at(-1);
-        expect(tile?.querySelector(".tile-name")?.textContent).toBe("Vanhin image, cache");
-        expect(tile?.querySelector(".tile-value")?.textContent).toBe(age);
+        expect(tile?.querySelector(".tile-name")?.textContent).toBe("Vanhin image");
+        expect([...tile!.querySelectorAll(".tile-line")].map((line) => line.textContent)).toEqual(["cache", age]);
+        expect(tile?.querySelector(".tile-line")?.getAttribute("title")).toBe("cache");
         vi.useRealTimers();
     });
 });
