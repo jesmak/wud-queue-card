@@ -628,6 +628,18 @@ function selectedEntities(hass, config) {
     return !exclude.has(id) && isWud(entity) && !isSelfUpdateHelper(entity);
   });
 }
+var isAway = (entity) => entity?.state === "unavailable" || entity?.state === "unknown";
+function unshownEntities(hass, config, shown) {
+  const unshown = [...new Set(config.entities ?? [])].filter((id) => {
+    const entity = hass.states[id];
+    return !shown.has(id) && !config.exclude?.includes(id) && !(entity && isSelfUpdateHelper(entity));
+  });
+  return { missing: unshown.filter((id) => !isAway(hass.states[id])), away: unshown.filter((id) => isAway(hass.states[id])) };
+}
+function mqttAway(hass) {
+  const ids = Object.keys(hass.entities ?? {}).filter((id) => id.startsWith("update.") && hass.entities?.[id]?.platform === "mqtt");
+  return ids.length > 0 && ids.every((id) => isAway(hass.states[id]));
+}
 function text(value) {
   return typeof value === "string" ? value : "";
 }
@@ -721,8 +733,19 @@ function follow(unit, install, now) {
 function servicesDone(unit, install) {
   return install ? unit.containers.filter((c4) => c4.installed === install.targets[c4.entity_id]).length : 0;
 }
+var queueIds = /* @__PURE__ */ new WeakMap();
 function queueEntityId(hass) {
-  return Object.entries(hass.entities ?? {}).find(([id, e5]) => e5?.platform === "wud_queue" && id.startsWith("sensor."))?.[0];
+  const entities = hass.entities;
+  if (!entities) {
+    return void 0;
+  }
+  if (!queueIds.has(entities)) {
+    queueIds.set(
+      entities,
+      Object.keys(entities).find((id) => id.startsWith("sensor.") && entities[id]?.platform === "wud_queue")
+    );
+  }
+  return queueIds.get(entities);
 }
 function queueOf(hass) {
   const id = queueEntityId(hass);
@@ -763,10 +786,10 @@ function retryable(hass, queue) {
 }
 
 // src/editor-parts.ts
-function helperOf(text2, name) {
+function helperOf(text2, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text2(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text2) {
   return {
@@ -859,7 +882,14 @@ var en_default = {
     invalid_when_quiet: "Invalid when_quiet. It must be groups, tiles or line.",
     invalid_layout: "Invalid layout. It must be full or line.",
     invalid_read_only: "Invalid read_only. It must be true or false.",
-    no_entities: "No What's Up Docker update entities found",
+    invalid_icon_mode: "Invalid icon_mode. It must be auto or custom.",
+    invalid_icon_color: "Invalid icon_color. It must be true or false.",
+    no_entities: "What's Up Docker's update entities not found",
+    unavailable: "What's Up Docker's data is not available right now",
+    missing: "{n} containers not found",
+    missing_one: "Container not found",
+    away: "The data of {n} containers is not available right now",
+    away_one: "The container's data is not available right now",
     all_current: "All up to date",
     updating: "Updating {name}",
     failed: "{name} was not updated",
@@ -918,11 +948,17 @@ var en_default = {
     read_only: "Read only",
     read_only_helper: "The card gets no buttons. Meant for a static dashboard, such as a kiosk screen without touch.",
     title: "Title",
-    title_helper: "Left empty, the title shown is Docker containers. If a space is set as its content, the title is hidden.",
+    title_helper: "Left empty, the title shown is {title}. If a space is set as its content, the title is hidden. In place of a hidden title, the status of the updates is shown.",
+    icon_mode: "Icon",
+    icon_mode_auto: "Automatic",
+    icon_mode_custom: "Custom",
+    icon: "Custom icon",
+    icon_helper: "Left empty, no icon is shown",
+    icon_color: "Colour the icon by state",
     device: "What's Up Docker device",
     device_helper: "Shows every update of the chosen WUD device. Leave empty to show the updates of all WUD devices.",
     entities: "Containers",
-    entities_helper: "If you set update entities by hand, only they are shown.",
+    entities_helper: "If you set update entities by hand, only they are shown",
     exclude: "Leave out",
     exclude_helper: "Update entities never shown. For when you want to show everything from a device except these.",
     manual: "Updated by hand",
@@ -950,7 +986,14 @@ var fi_default = {
     invalid_when_quiet: "Virheellinen when_quiet. Sen on oltava groups, tiles tai line.",
     invalid_layout: "Virheellinen layout. Sen on oltava full tai line.",
     invalid_read_only: "Virheellinen read_only. Sen on oltava true tai false.",
-    no_entities: "What's Up Dockerin p\xE4ivitysentiteettej\xE4 ei l\xF6ytynyt",
+    invalid_icon_mode: "Virheellinen icon_mode. Sen on oltava auto tai custom.",
+    invalid_icon_color: "Virheellinen icon_color. Sen on oltava true tai false.",
+    no_entities: "What's Up Dockerin p\xE4ivitysentiteettej\xE4 ei l\xF6ydy",
+    unavailable: "What's Up Dockerin tiedot eiv\xE4t ole juuri nyt saatavilla",
+    missing: "{n} konttia ei l\xF6ydy",
+    missing_one: "Konttia ei l\xF6ydy",
+    away: "{n} kontin tiedot eiv\xE4t ole juuri nyt saatavilla",
+    away_one: "Kontin tiedot eiv\xE4t ole juuri nyt saatavilla",
     all_current: "Kaikki ajan tasalla",
     updating: "P\xE4ivitet\xE4\xE4n {name}",
     failed: "{name} ei p\xE4ivittynyt",
@@ -1009,11 +1052,17 @@ var fi_default = {
     read_only: "Vain luku",
     read_only_helper: "Kortille ei lis\xE4t\xE4 painikkeita. Tarkoitettu staattiselle kojelaudalle, esim. kioskin\xE4yt\xF6lle, joka ei tue kosketusta.",
     title: "Otsikko",
-    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n Docker-kontit. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n {title}. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Piilotetun otsikon paikalla n\xE4ytet\xE4\xE4n p\xE4ivitysten tilanne.",
+    icon_mode: "Kuvake",
+    icon_mode_auto: "Automaattinen",
+    icon_mode_custom: "Oma",
+    icon: "Oma kuvake",
+    icon_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 kuvaketta ei n\xE4ytet\xE4",
+    icon_color: "V\xE4rit\xE4 kuvake tilan mukaan",
     device: "What's Up Docker -laite",
     device_helper: "N\xE4ytt\xE4\xE4 kaikki valitun WUD-laitteen p\xE4ivitykset. J\xE4t\xE4 tyhj\xE4ksi n\xE4ytt\xE4\xE4ksesi kaikkien WUD-laitteiden p\xE4ivitykset.",
     entities: "Kontit",
-    entities_helper: "Jos asetat k\xE4sin p\xE4ivitysentiteettej\xE4, ainoastaan ne n\xE4ytet\xE4\xE4n.",
+    entities_helper: "Jos asetat k\xE4sin p\xE4ivitysentiteettej\xE4, ainoastaan ne n\xE4ytet\xE4\xE4n",
     exclude: "J\xE4t\xE4 pois",
     exclude_helper: "P\xE4ivitysentiteetit, joita ei koskaan n\xE4ytet\xE4. Kun haluat n\xE4ytt\xE4\xE4 laitteelta kaiken, paitsi n\xE4m\xE4.",
     manual: "P\xE4ivitet\xE4\xE4n k\xE4sin",
@@ -1064,14 +1113,22 @@ function browserLanguage() {
 // src/types.ts
 var WHEN_QUIET = ["groups", "tiles", "line"];
 var LAYOUTS = ["full", "line"];
+var ICON_MODES = ["auto", "custom"];
+function iconModeOf(config) {
+  return config.icon_mode ?? (config.icon ? "custom" : "auto");
+}
 
 // src/editor.ts
 function schema(hass, config, text2) {
   const entities = wudEntities(hass);
   const line = config.layout === "line";
+  const customIcon = iconModeOf(config) === "custom";
   return [
     layoutField(LAYOUTS, text2),
     ...line ? [] : [{ name: "title", selector: { text: {} } }],
+    dropdown("icon_mode", ICON_MODES, text2),
+    ...customIcon ? [{ name: "icon", selector: { icon: {} } }] : [],
+    ...customIcon && !config.icon ? [] : [{ name: "icon_color", selector: { boolean: {} } }],
     // WUD reaches Home Assistant over MQTT; its devices are the ones that own WUD's update entities.
     {
       name: "device",
@@ -1103,6 +1160,8 @@ var WudQueueCardEditor = class extends i4 {
                 .data=${{
       ...this.config,
       layout: this.config.layout ?? LAYOUTS[0],
+      icon_mode: iconModeOf(this.config),
+      icon_color: this.config.icon_color ?? true,
       when_quiet: this.config.when_quiet ?? WHEN_QUIET[0],
       list_rows: this.config.list_rows ?? DEFAULT_LIST_ROWS
     }}
@@ -1118,6 +1177,12 @@ var WudQueueCardEditor = class extends i4 {
     if (config.when_quiet === WHEN_QUIET[0]) delete config.when_quiet;
     if (config.layout === LAYOUTS[0]) delete config.layout;
     if (!config.read_only) delete config.read_only;
+    if (config.icon_mode === ICON_MODES[0]) {
+      delete config.icon_mode;
+      delete config.icon;
+    }
+    if (!config.icon) delete config.icon;
+    if (config.icon_color !== false) delete config.icon_color;
     if (config.list_rows == null || config.list_rows === DEFAULT_LIST_ROWS) delete config.list_rows;
     if (config.title == null) delete config.title;
     for (const key of ["device", "entities", "exclude", "manual"]) {
@@ -1132,7 +1197,7 @@ var WudQueueCardEditor = class extends i4 {
     return translate(this.language(), key);
   }
   helper(name) {
-    return helperOf((key) => this.text(key), name);
+    return helperOf((key) => this.text(key), name, this.text("common.title"));
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
@@ -1214,10 +1279,10 @@ function markFade(part) {
 }
 var onScroll = (event) => markFade(event.currentTarget);
 var ScrollFade = class {
-  constructor(host, parts, indicator) {
+  constructor(host, parts, hidesBar = () => false) {
     this.host = host;
     this.parts = parts;
-    this.indicator = indicator;
+    this.hidesBar = hidesBar;
     /** Each followed part with the children whose size it watches. */
     this.followed = /* @__PURE__ */ new Map();
     this.resized = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver((entries) => {
@@ -1246,8 +1311,8 @@ var ScrollFade = class {
     }
   }
   follow() {
-    const indicator = this.indicator();
-    const now = new Set(indicator === "scrollbar" ? [] : this.parts());
+    const hidesBar = this.hidesBar();
+    const now = new Set(this.parts());
     for (const part of [...this.followed.keys()]) {
       if (!now.has(part)) {
         this.forget(part);
@@ -1259,7 +1324,7 @@ var ScrollFade = class {
         this.resized?.observe(part);
       }
       part.classList.add("fades");
-      part.classList.toggle("scroll-hidden", indicator === "fade");
+      part.classList.toggle("scroll-hidden", hidesBar);
       const before = this.followed.get(part) ?? [];
       const children = [...part.children];
       before.filter((child) => !children.includes(child)).forEach((child) => this.resized?.unobserve(child));
@@ -1339,8 +1404,9 @@ var lookScroll = /* @__PURE__ */ (() => i`
         overflow-y: auto;
         scrollbar-gutter: stable;
         scrollbar-color: auto;
-        margin-inline-end: calc((var(--look-pad, 16px) + var(--look-bar, 0px)) / -2);
-        padding-inline-end: max(0px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        --look-before-bar: max(4px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
+        padding-inline-end: var(--look-before-bar);
     }
 
     .look-scroll::-webkit-scrollbar {
@@ -1390,9 +1456,11 @@ var lookLine = /* @__PURE__ */ (() => i`
     }
 
     /* A line inside a card of 56 px, rather than the card itself, has what the card's border leaves, or it runs past the
-       card's inside and its content sits below the middle. */
+       card's inside and its content sits below the middle. A panel view and some themes set the border's width to a 0
+       without a unit, which makes the sum invalid, so the least height fills the card where a line has no disc. */
     .look-line.look-line-inset {
         height: calc(56px - 2 * var(--ha-card-border-width, 1px));
+        min-height: min(56px, 100%);
     }
 
     .look-line-main {
@@ -1525,6 +1593,205 @@ function measureLine(root, drawn) {
   const rest = empty(long) || !cut(long) ? "words" : !empty(short) && !cut(short) ? "icons" : "none";
   return { rest, label };
 }
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text2, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text2 : A}>${text2}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text2, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text2, ids);
+}
 
 // src/wud-queue-card.ts
 console.info(
@@ -1561,6 +1828,8 @@ var HEADER_ICONS = {
   running: "mdi:sync",
   failed: "mdi:alert-circle-outline"
 };
+var STATELESS_ICON = "mdi:docker";
+var ageFormats = /* @__PURE__ */ new Map();
 function running(unit, followed) {
   return unit.installing || followed.get(unit.key)?.status === "running";
 }
@@ -1587,6 +1856,8 @@ var WudQueueCard = class extends i4 {
     this.followed = /* @__PURE__ */ new Map();
     /** The projects to show, worked out once per update. */
     this.projectList = [];
+    /** The listed entities that have no row, worked out once per update. */
+    this.unshown = { missing: [], away: [] };
     this.toggleAll = () => {
       this.open = !this.open;
       this.slide();
@@ -1611,7 +1882,7 @@ var WudQueueCard = class extends i4 {
     new ScrollFade(
       this,
       () => this.renderRoot.querySelectorAll(".list"),
-      () => this.config?.hide_scrollbar ? "fade" : "both"
+      () => this.config?.hide_scrollbar === true
     );
   }
   static getConfigElement() {
@@ -1659,8 +1930,15 @@ var WudQueueCard = class extends i4 {
     if (config.read_only != null && typeof config.read_only !== "boolean") {
       throw error("common.invalid_read_only");
     }
+    if (config.icon_mode != null && !ICON_MODES.includes(config.icon_mode)) {
+      throw error("common.invalid_icon_mode");
+    }
+    if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+      throw error("common.invalid_icon_color");
+    }
     const typed = (value, type) => value === void 0 || value === null || typeof value === type;
-    if (!typed(config.hide_scrollbar, "boolean") || !typed(config.title, "string") || !typed(config.device, "string")) {
+    const texts = [config.title, config.icon, config.device];
+    if (!typed(config.hide_scrollbar, "boolean") || !texts.every((value) => typed(value, "string"))) {
       throw error("common.invalid_configuration");
     }
     this.config = { ...config, entities, exclude, manual };
@@ -1668,15 +1946,14 @@ var WudQueueCard = class extends i4 {
   getCardSize() {
     return this.config?.layout === "line" ? 2 : cardSize(this.config ?? {});
   }
-  // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row
-  // has too little room left for its name beside its icon and its button. With no rows or height of its own the card
+  // Below 9 columns, a waiting row has too little room left for its name beside its icon and its button. With no rows or height of its own the card
   // follows its content, which the layout tab calls automatic. The line is always one row, and six columns are enough.
   getGridOptions() {
     if (this.config?.layout === "line") {
-      return { columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 };
+      return { columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
     }
     const rows = gridRows(this.config ?? {});
-    return { columns: 12, min_columns: 9, min_rows: MIN_ROWS, ...rows === void 0 ? {} : { rows } };
+    return { columns: 12, min_columns: 9, max_columns: 12, min_rows: MIN_ROWS, ...rows === void 0 ? {} : { rows } };
   }
   connectedCallback() {
     super.connectedCallback();
@@ -1738,14 +2015,14 @@ var WudQueueCard = class extends i4 {
       list?.style.removeProperty("max-height");
       return;
     }
+    if (!list) {
+      card.style.minHeight = "";
+      card.style.minHeight = `${wholeRows(card.getBoundingClientRect().height - SLACK_PX2)}px`;
+      return;
+    }
     const box = card.getBoundingClientRect();
     const style = getComputedStyle(card);
     const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
-    if (!list) {
-      const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
-      card.style.minHeight = `${wholeRows(end - box.top + foot - SLACK_PX2)}px`;
-      return;
-    }
     const line = list.nextElementSibling;
     const under = (line instanceof HTMLElement ? LIST_END_PX + line.getBoundingClientRect().height : 0) + foot;
     const listBox = list.getBoundingClientRect();
@@ -1883,6 +2160,12 @@ var WudQueueCard = class extends i4 {
     if (queue && previous.states[queue] !== this.hass.states[queue]) {
       return true;
     }
+    if (this.config.entities?.some((id) => previous.states[id] !== this.hass?.states[id])) {
+      return true;
+    }
+    if (this.projectList.length === 0 && mqttAway(previous) !== mqttAway(this.hass)) {
+      return true;
+    }
     const before = selectedEntities(previous, this.config);
     const after = selectedEntities(this.hass, this.config);
     return before.length !== after.length || after.some((id) => previous.states[id] !== this.hass?.states[id]);
@@ -1894,6 +2177,8 @@ var WudQueueCard = class extends i4 {
    */
   willUpdate() {
     this.projectList = this.projects();
+    const shown = new Set(this.projectList.flatMap((p3) => p3.units.flatMap((u3) => u3.containers.map((c4) => c4.entity_id))));
+    this.unshown = this.hass && this.config ? unshownEntities(this.hass, this.config, shown) : { missing: [], away: [] };
     const units = new Map(this.projectList.flatMap((p3) => p3.units.map((u3) => [u3.key, u3])));
     const installs = /* @__PURE__ */ new Map();
     this.followed = /* @__PURE__ */ new Map();
@@ -1935,13 +2220,7 @@ var WudQueueCard = class extends i4 {
     const title = this.config.title ?? this.text("common.title");
     const line = this.config.layout === "line";
     if (projects.length === 0) {
-      if (line) {
-        return this.renderLine(void 0, A, { main: this.text("common.no_entities"), parts: [] });
-      }
-      return b2`<ha-card style=${this.cardStyle()}>
-                <div class="look-header hd"><div class="look-title hd-title" title=${title}>${title}</div></div>
-                <div class="message">${this.text("common.no_entities")}</div>
-            </ha-card>`;
+      return this.renderProblem(this.hass, title);
     }
     const followed = this.followed;
     const queue = queueOf(this.hass);
@@ -1954,15 +2233,14 @@ var WudQueueCard = class extends i4 {
     const busy = queueEntityId(this.hass) !== void 0 ? !queue || queue.stopping || this.acting : pendingUnits.some((u3) => running(u3, followed));
     const state = pendingUnits.some((u3) => running(u3, followed)) ? "running" : pendingUnits.some((u3) => followed.get(u3.key)?.status === "failed") ? "failed" : pendingUnits.some((u3) => u3.pending) ? "pending" : down > 0 ? "stopped" : "current";
     const status = this.statusText(pendingUnits, followed, queue, down);
-    const icon = b2`<span class="look-disc hd-icon ${state}"
-            ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
-        ></span>`;
     const action = queue && !this.config.read_only ? this.queueAction(queue, pendingUnits, followed) : A;
     if (line) {
-      return this.renderLine(state, action, this.lineParts(projects, pendingUnits, followed, queue, down));
+      const { main, parts } = this.lineParts(projects, pendingUnits, followed, queue, down);
+      return this.renderLine(state, action, { main, parts: [...parts, ...this.unshownParts()] });
     }
     const card = (content) => b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()} @transitionend=${this.slid}>
-                ${this.header(icon, title, status, action)} ${queue && queue.items.length > 0 ? this.progress(queue) : A} ${content}
+                ${this.header(this.headerIcon(state), title, status, action)}
+                ${queue && queue.items.length > 0 ? this.progress(queue) : A} ${this.unshownLines()} ${content}
             </ha-card>`;
     const rest = () => this.fold(
       this.open,
@@ -1992,16 +2270,65 @@ var WudQueueCard = class extends i4 {
     );
   }
   /**
-   * The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. Without
-   * a state, as when no entity was found, it has no disc and says so quietly, as the full card does.
+   * With no container to show: that none was found, with the IDs of those listed, or that none of them has data right
+   * now. Of the header only the icon and the title stay.
    */
+  renderProblem(hass, title) {
+    const line = this.config?.layout === "line";
+    const { missing, away } = this.unshown;
+    const text2 = missing.length === 0 && (away.length > 0 || mqttAway(hass)) ? problem("unavailable", this.text("common.unavailable"), { beside: line }) : problem("missing", this.text("common.no_entities"), { ids: missing, beside: line });
+    if (line) {
+      return b2`<ha-card class="look-line">${text2}</ha-card>`;
+    }
+    const icon = this.headerIcon();
+    return b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()}>
+            ${icon === A && this.untitled() ? A : b2`<div class="look-header hd">
+                          ${icon}
+                          <div class="look-title hd-title" title=${title}>${title}</div>
+                      </div>`}
+            ${text2}
+        </ha-card>`;
+  }
+  /** The listed entities that have no row, as a text, an icon and their IDs for each kind there is. */
+  unshownTexts() {
+    return [
+      ["missing", "mdi:help-circle-outline"],
+      ["away", "mdi:cloud-off-outline"]
+    ].map(([kind, icon]) => ({ text: this.count(kind, this.unshown[kind].length), icon, ids: this.unshown[kind] })).filter(({ ids }) => ids.length > 0);
+  }
+  unshownLines() {
+    return this.unshownTexts().map(
+      ({ text: text2, icon, ids }) => b2`<div class="look-message unshown">
+                    <ha-icon icon=${icon}></ha-icon>
+                    <div class="look-message-text"><span class="look-message-words">${text2}</span> ${idsInfo(ids)}</div>
+                </div>`
+    );
+  }
+  /** The same on the line, which has no room for the button, so the IDs are its tooltip. */
+  unshownParts() {
+    return this.unshownTexts().map(({ text: text2, icon, ids }) => ({ long: text2, icon, short: ids.length, title: ids.join(", ") }));
+  }
+  /**
+   * The icon before the title, which tells at a glance what the status line under it says: its picture unless the user
+   * has chosen one, and its colour unless the user has turned it off.
+   */
+  headerIcon(state) {
+    const { icon, icon_color: color } = this.config;
+    const custom = iconModeOf(this.config) === "custom";
+    if (custom && !icon) {
+      return A;
+    }
+    const picture = custom ? icon : state ? HEADER_ICONS[state] : STATELESS_ICON;
+    return b2`<span class="look-disc hd-icon ${color === false ? "" : state ?? ""}"
+            ><ha-icon class=${!custom && state === "running" ? "spin" : ""} icon=${picture}></ha-icon
+        ></span>`;
+  }
+  /** The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. */
   renderLine(state, action, { main, parts }) {
     const classes = ["as-line", "look-line", `look-fit-${this.lineFit.rest}`, this.lineFit.label ? "" : "look-line-iconic"];
     return b2`<ha-card class=${classes.join(" ")}>
-            ${state ? b2`<span class="look-disc hd-icon ${state}"
-                          ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
-                      ></span>` : A}
-            <span class="look-line-main line-tone ${state ?? "muted"}" title=${main}>${main}</span>
+            ${this.headerIcon(state)}
+            <span class="look-line-main line-tone ${state}" title=${main}>${main}</span>
             ${lineRest(parts, this.lineFit)} ${action}
         </ha-card>`;
   }
@@ -2123,7 +2450,10 @@ var WudQueueCard = class extends i4 {
   age(date) {
     const days = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 864e5));
     const [n5, unit] = days < 60 ? [days, "day"] : days < 730 ? [Math.round(days / 30.44), "month"] : [Math.round(days / 365.25), "year"];
-    return new Intl.NumberFormat(this.language(), { style: "unit", unit, unitDisplay: "short" }).format(n5);
+    const key = `${this.language()}|${unit}`;
+    const format = ageFormats.get(key) ?? new Intl.NumberFormat(this.language(), { style: "unit", unit, unitDisplay: "short" });
+    ageFormats.set(key, format);
+    return format.format(n5);
   }
   /** The line under the title, or in its place without one: what is going on, what is waiting, or what isn't running. */
   statusText(units, followed, queue, down) {
@@ -2312,8 +2642,8 @@ var WudQueueCard = class extends i4 {
     try {
       await this.hass.callService("update", "install", {}, { entity_id: pending.map((c4) => c4.entity_id) });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error?.message ?? error);
-      this.installs = new Map(this.installs).set(unit.key, { ...install, error: message });
+      const message2 = error instanceof Error ? error.message : String(error?.message ?? error);
+      this.installs = new Map(this.installs).set(unit.key, { ...install, error: message2 });
     }
   }
   /** A row whose update is made by hand, which WUD can't install, so the card offers no install for it. */
@@ -2435,6 +2765,7 @@ var WudQueueCard = class extends i4 {
     return [
       lookHeader,
       lookLine,
+      lookMessage,
       lookScroll,
       i`
                 /* A column held to its rows: the header and the bottom line stay put and the list scrolls. */
@@ -2483,8 +2814,7 @@ var WudQueueCard = class extends i4 {
                 }
 
                 /* The disc before the title takes the colour of the card's state. Green is for nothing to do. */
-                .hd-icon,
-                .line-tone {
+                :is(.hd-icon, .line-tone).current {
                     --look-state: var(--success-color, #43a047);
                 }
 
@@ -2504,10 +2834,6 @@ var WudQueueCard = class extends i4 {
                    when_quiet's line already is. */
                 .line-tone {
                     color: var(--look-state);
-                }
-
-                .line-tone.muted {
-                    color: var(--secondary-text-color);
                 }
 
                 .as-line .warns {
@@ -2546,10 +2872,9 @@ var WudQueueCard = class extends i4 {
                     text-overflow: ellipsis;
                 }
 
-                .message {
+                /* How many of the listed containers have no row. */
+                .unshown {
                     margin-top: 8px;
-                    font-size: 13px;
-                    color: var(--secondary-text-color);
                 }
 
                 /* The card's one call to action, so it looks like one on any theme. */
@@ -2674,6 +2999,34 @@ var WudQueueCard = class extends i4 {
                     margin-top: 10px;
                     margin-inline-start: calc(-1 * var(--wq-tint));
                     padding-inline-start: var(--wq-tint);
+                }
+
+                /*
+                 * The scrollbar starts and ends where the list's content does: at a panel's edge, and otherwise at the text
+                 * of the first and last rows, whose paddings the track leaves out.
+                 */
+                .list::-webkit-scrollbar-track {
+                    margin-block: 4px;
+                }
+
+                .list:has(.group)::-webkit-scrollbar-track {
+                    margin-block: 13px;
+                }
+
+                .list:has(.body > .panel:first-child, .body > .fold:first-child .rest > .panel:first-child)::-webkit-scrollbar-track {
+                    margin-top: 0;
+                }
+
+                .list:has(
+                        .body > .panel:last-child,
+                        .body > .panel:has(+ .fold:not(.open)),
+                        .body > .fold.open .rest > .panel:last-child
+                    )::-webkit-scrollbar-track {
+                    margin-bottom: 0;
+                }
+
+                .list:has(.group:last-child > .fold.open)::-webkit-scrollbar-track {
+                    margin-bottom: 8px;
                 }
 
                 /* Following its content, the list is as tall as its rows, up to the height the config gives it. */

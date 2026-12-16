@@ -282,9 +282,144 @@ describe("while nothing waits", () => {
     });
 });
 
-it("says so when there are no WUD updates", async () => {
-    const root = shadow(await card(hass([])));
-    expect(root.querySelector(".message")?.textContent).toBe("What's Up Dockerin päivitysentiteettejä ei löytynyt");
+/** What the card says of its problems: the words of each message, and the IDs behind its info button. */
+function messages(root: ShadowRoot): { icon?: string | null; text?: string | null; ids: (string | null)[] }[] {
+    return [...root.querySelectorAll(".look-message")].map((message) => ({
+        icon: message.querySelector("ha-icon")?.getAttribute("icon"),
+        text: message.querySelector(".look-message-words")?.textContent,
+        ids: [...message.querySelectorAll(".look-ids > div")].map((id) => id.textContent),
+    }));
+}
+
+/** The sample with MQTT's broker out of reach, which takes every attribute away too. */
+function brokerless(): HomeAssistant {
+    const list = sample().map((e) => ({ ...e, state: "unavailable", attributes: {} }));
+    const state = hass(list);
+    return {
+        ...state,
+        entities: Object.fromEntries(list.map((e) => [e.entity_id, { entity_id: e.entity_id, platform: "mqtt" }])),
+    };
+}
+
+describe("with no containers to show", () => {
+    const NOT_FOUND = { icon: "mdi:help-circle-outline", text: "What's Up Dockerin päivitysentiteettejä ei löydy" };
+    const AWAY = { icon: "mdi:cloud-off-outline", text: "What's Up Dockerin tiedot eivät ole juuri nyt saatavilla", ids: [] };
+
+    it.each(["full", "line"] as const)("says that none were found, with the IDs of those listed, as %s", async (layout) => {
+        expect(messages(shadow(await card(hass([]), { layout })))).toEqual([{ ...NOT_FOUND, ids: [] }]);
+        const listed = await card(hass([]), { layout, entities: ["update.gone", "update.left_out"], exclude: ["update.left_out"] });
+        expect(messages(shadow(listed))).toEqual([{ ...NOT_FOUND, ids: ["update.gone"] }]);
+    });
+
+    it.each(["full", "line"] as const)("says that their data is away while MQTT is, found or listed, as %s", async (layout) => {
+        expect(messages(shadow(await card(brokerless(), { layout })))).toEqual([AWAY]);
+        expect(messages(shadow(await card(brokerless(), { layout, entities: ["update.media_db"] })))).toEqual([AWAY]);
+    });
+
+    it("keeps the icon and the title of the header, and nothing else", async () => {
+        const root = shadow(await card(hass([])));
+        expect(root.querySelector(".look-title")?.textContent).toBe("Docker-kontit");
+        expect(root.querySelector(".hd-icon ha-icon")?.getAttribute("icon")).toBe("mdi:docker");
+        expect(root.querySelector(".hd-sub")).toBeNull();
+        expect(shadow(await card(hass([]), { title: " ", icon_mode: "custom" })).querySelector(".look-header")).toBeNull();
+    });
+
+    it("shows the containers once MQTT is back", async () => {
+        const element = await card(brokerless());
+        element.hass = hass();
+        await element.updateComplete;
+        expect(messages(shadow(element))).toEqual([]);
+        expect(row(shadow(element), "player")).toBeDefined();
+    });
+});
+
+describe("listed containers without a row", () => {
+    const listed = ["update.media_player", "update.gone", "update.lost", "update.cache"];
+    const state = () => {
+        const all = hass();
+        return {
+            ...all,
+            states: { ...all.states, "update.cache": { ...all.states["update.cache"]!, state: "unavailable", attributes: {} } },
+        };
+    };
+
+    it("are counted over the rows, each kind on a line of its own with its IDs", async () => {
+        const element = await card(state(), { entities: listed });
+        expect(messages(shadow(element))).toEqual([
+            { icon: "mdi:help-circle-outline", text: "2 konttia ei löydy", ids: ["update.gone", "update.lost"] },
+            { icon: "mdi:cloud-off-outline", text: "Kontin tiedot eivät ole juuri nyt saatavilla", ids: ["update.cache"] },
+        ]);
+        expect(row(shadow(element), "player")).toBeDefined();
+        // One that turns up gets its row at once.
+        const now = hass();
+        element.hass = {
+            ...now,
+            states: { ...now.states, "update.lost": { ...now.states["update.media_db"]!, entity_id: "update.lost" } },
+        };
+        await element.updateComplete;
+        expect(messages(shadow(element)).map(({ text }) => text)).toEqual(["Konttia ei löydy"]);
+    });
+
+    it("are counts with their IDs as a tooltip on the line", async () => {
+        const root = shadow(await card(state(), { entities: listed, layout: "line" }));
+        const titles = [...root.querySelectorAll(".look-line [title]")].map((part) => part.getAttribute("title"));
+        expect(titles).toContain("update.gone, update.lost");
+        expect(titles).toContain("update.cache");
+    });
+});
+
+describe("the icon", () => {
+    const icon = async (config: Partial<WudQueueCardConfig>) => {
+        const disc = shadow(await card(hass(), config)).querySelector(".hd-icon");
+        return disc && [disc.querySelector("ha-icon")!.getAttribute("icon"), disc.classList.contains("pending")];
+    };
+
+    it.each(["full", "line"] as const)(
+        "is the state's or the user's own, coloured by the state unless told not to, as %s",
+        async (layout) => {
+            expect(await icon({ layout })).toEqual(["mdi:arrow-up-circle-outline", true]);
+            expect(await icon({ layout, icon_color: false })).toEqual(["mdi:arrow-up-circle-outline", false]);
+            expect(await icon({ layout, icon: "mdi:chip" })).toEqual(["mdi:chip", true]);
+            expect(await icon({ layout, icon: "mdi:chip", icon_mode: "auto" })).toEqual(["mdi:arrow-up-circle-outline", true]);
+            expect(await icon({ layout, icon_mode: "custom" })).toBeNull();
+        },
+    );
+
+    it("refuses an unknown icon_mode and an icon_color that isn't true or false", () => {
+        const element = document.createElement("wud-queue-card") as WudQueueCard;
+        expect(() => element.setConfig({ type: "custom:wud-queue-card", icon_mode: "state" } as never)).toThrow(/icon_mode/);
+        expect(() => element.setConfig({ type: "custom:wud-queue-card", icon_color: "no" } as never)).toThrow(/icon_color/);
+    });
+
+    it("has its picker in the editor while custom and its colour while there is one, and the defaults stay out of the YAML", async () => {
+        const editor = document.createElement("wud-queue-card-editor") as HTMLElement & {
+            hass: HomeAssistant;
+            setConfig(config: WudQueueCardConfig): void;
+            updateComplete: Promise<boolean>;
+        };
+        editor.hass = hass();
+        editor.setConfig({ type: "custom:wud-queue-card" });
+        let sent: WudQueueCardConfig | undefined;
+        editor.addEventListener("config-changed", (event) => {
+            sent = (event as CustomEvent<{ config: WudQueueCardConfig }>).detail.config;
+            editor.setConfig(sent);
+        });
+        document.body.append(editor);
+        await editor.updateComplete;
+        const form = editor.shadowRoot!.querySelector("ha-form") as unknown as HTMLElement & { schema: { name: string }[]; data: object };
+        const fields = () => form.schema.map((entry) => entry.name).filter((name) => name.startsWith("icon"));
+        const set = async (value: object) => {
+            form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, ...value } } }));
+            await editor.updateComplete;
+            return sent;
+        };
+        expect(fields()).toEqual(["icon_mode", "icon_color"]);
+        expect(await set({ icon_mode: "custom" })).toEqual({ type: "custom:wud-queue-card", icon_mode: "custom" });
+        expect(fields()).toEqual(["icon_mode", "icon"]);
+        expect(await set({ icon: "mdi:chip" })).toEqual({ type: "custom:wud-queue-card", icon_mode: "custom", icon: "mdi:chip" });
+        expect(fields()).toEqual(["icon_mode", "icon", "icon_color"]);
+        expect(await set({ icon_mode: "auto", icon_color: false })).toEqual({ type: "custom:wud-queue-card", icon_color: false });
+    });
 });
 
 describe("installs over time", () => {
@@ -776,7 +911,7 @@ function quiet() {
 describe("the line layout", () => {
     it("is one row, at least six columns wide", async () => {
         const element = await card(hass(), { layout: "line" });
-        expect(element.getGridOptions()).toEqual({ columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 });
+        expect(element.getGridOptions()).toEqual({ columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 });
         expect(element.getCardSize()).toBe(2);
         expect(shadow(element).querySelector(".look-title")).toBeNull();
     });
@@ -802,14 +937,6 @@ describe("the line layout", () => {
         const root = shadow(await card(hass(withPlayer("1.4.0", "1.5.0", true)), { layout: "line" }));
         expect(root.querySelector(".look-line-main")?.textContent?.trim()).toBe("Päivitetään player");
         expect(root.querySelector(".hd-icon.running")).not.toBeNull();
-    });
-
-    it("says that none were found, quietly and with no disc", async () => {
-        const root = shadow(await card(hass([]), { layout: "line" }));
-        expect(root.querySelector(".look-line-main.muted")?.textContent?.trim()).toBe(
-            "What's Up Dockerin päivitysentiteettejä ei löytynyt",
-        );
-        expect(root.querySelector(".hd-icon")).toBeNull();
     });
 
     it("refuses an unknown layout and a read_only that isn't true or false", () => {
