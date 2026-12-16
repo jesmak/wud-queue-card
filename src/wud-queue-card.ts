@@ -19,12 +19,14 @@ import {
     follow,
     followQueue,
     isWud,
+    mqttAway,
     projectsOf,
     queueEntityId,
     queueOf,
     retryable,
     selectedEntities,
     servicesDone,
+    unshownEntities,
 } from "./containers";
 import type { Followed, Install } from "./containers";
 import "./editor";
@@ -44,9 +46,9 @@ import {
     wholeRows,
 } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, lookHeader, lookLine, lookScroll, markBar, measureLine, revealIn } from "./look";
+import { idsInfo, lineRest, lookHeader, lookLine, lookMessage, lookScroll, markBar, measureLine, problem, revealIn } from "./look";
 import type { LineFit, LinePart } from "./look";
-import { LAYOUTS, WHEN_QUIET } from "./types";
+import { ICON_MODES, LAYOUTS, WHEN_QUIET, iconModeOf } from "./types";
 import type { Container, Project, Queue, Unit, WudQueueCardConfig } from "./types";
 
 console.info(
@@ -117,6 +119,12 @@ const HEADER_ICONS: Record<HeaderState, string> = {
     failed: "mdi:alert-circle-outline",
 };
 
+/** The header's icon while the card has no state to tell of, as when it has no containers. */
+const STATELESS_ICON = "mdi:docker";
+
+/** The formatters of `age()`, by language and unit, as making one takes far longer than using it. */
+const ageFormats = new Map<string, Intl.NumberFormat>();
+
 /** Whether a row is installing, by WUD's word or by the install the card or the queue follows. */
 function running(unit: Unit, followed: Map<string, Followed>): boolean {
     return unit.installing || followed.get(unit.key)?.status === "running";
@@ -162,6 +170,8 @@ export class WudQueueCard extends LitElement {
     private followed = new Map<string, Followed>();
     /** The projects to show, worked out once per update. */
     private projectList: Project[] = [];
+    /** The listed entities that have no row, worked out once per update. */
+    private unshown: { missing: string[]; away: string[] } = { missing: [], away: [] };
 
     constructor() {
         super();
@@ -169,7 +179,7 @@ export class WudQueueCard extends LitElement {
         new ScrollFade(
             this,
             () => this.renderRoot.querySelectorAll<HTMLElement>(".list"),
-            () => (this.config?.hide_scrollbar ? "fade" : "both"),
+            () => this.config?.hide_scrollbar === true,
         );
     }
 
@@ -222,9 +232,16 @@ export class WudQueueCard extends LitElement {
         if (config.read_only != null && typeof config.read_only !== "boolean") {
             throw error("common.invalid_read_only");
         }
+        if (config.icon_mode != null && !ICON_MODES.includes(config.icon_mode)) {
+            throw error("common.invalid_icon_mode");
+        }
+        if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+            throw error("common.invalid_icon_color");
+        }
         // A quoted "false" would otherwise count as set, and a number as a title or a device would fail later.
         const typed = (value: unknown, type: string): boolean => value === undefined || value === null || typeof value === type;
-        if (!typed(config.hide_scrollbar, "boolean") || !typed(config.title, "string") || !typed(config.device, "string")) {
+        const texts = [config.title, config.icon, config.device];
+        if (!typed(config.hide_scrollbar, "boolean") || !texts.every((value) => typed(value, "string"))) {
             throw error("common.invalid_configuration");
         }
         this.config = { ...config, entities, exclude, manual };
@@ -234,15 +251,14 @@ export class WudQueueCard extends LitElement {
         return this.config?.layout === "line" ? 2 : cardSize(this.config ?? {});
     }
 
-    // No max_columns: a long version or digest has room to stay on one line in a wide card. Below 9 columns, a waiting row
-    // has too little room left for its name beside its icon and its button. With no rows or height of its own the card
+    // Below 9 columns, a waiting row has too little room left for its name beside its icon and its button. With no rows or height of its own the card
     // follows its content, which the layout tab calls automatic. The line is always one row, and six columns are enough.
     public getGridOptions(): Record<string, unknown> {
         if (this.config?.layout === "line") {
-            return { columns: 12, min_columns: 6, rows: 1, min_rows: 1, max_rows: 1 };
+            return { columns: 12, min_columns: 6, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
         }
         const rows = gridRows(this.config ?? {});
-        return { columns: 12, min_columns: 9, min_rows: MIN_ROWS, ...(rows === undefined ? {} : { rows }) };
+        return { columns: 12, min_columns: 9, max_columns: 12, min_rows: MIN_ROWS, ...(rows === undefined ? {} : { rows }) };
     }
 
     public connectedCallback(): void {
@@ -312,14 +328,15 @@ export class WudQueueCard extends LitElement {
             list?.style.removeProperty("max-height");
             return;
         }
+        if (!list) {
+            // A problem fills the card, so the card is measured without the height it was given the last time.
+            card.style.minHeight = "";
+            card.style.minHeight = `${wholeRows(card.getBoundingClientRect().height - SLACK_PX)}px`;
+            return;
+        }
         const box = card.getBoundingClientRect();
         const style = getComputedStyle(card);
         const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
-        if (!list) {
-            const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
-            card.style.minHeight = `${wholeRows(end - box.top + foot - SLACK_PX)}px`;
-            return;
-        }
         const line = list.nextElementSibling;
         const under = (line instanceof HTMLElement ? LIST_END_PX + line.getBoundingClientRect().height : 0) + foot;
         const listBox = list.getBoundingClientRect();
@@ -498,6 +515,13 @@ export class WudQueueCard extends LitElement {
         if (queue && previous.states[queue] !== this.hass.states[queue]) {
             return true;
         }
+        // A listed entity that isn't there or isn't WUD's has no row, but a line of its own.
+        if (this.config.entities?.some((id) => previous.states[id] !== this.hass?.states[id])) {
+            return true;
+        }
+        if (this.projectList.length === 0 && mqttAway(previous) !== mqttAway(this.hass)) {
+            return true;
+        }
         const before = selectedEntities(previous, this.config);
         const after = selectedEntities(this.hass, this.config);
         return before.length !== after.length || after.some((id) => previous.states[id] !== this.hass?.states[id]);
@@ -510,6 +534,8 @@ export class WudQueueCard extends LitElement {
      */
     protected willUpdate(): void {
         this.projectList = this.projects();
+        const shown = new Set(this.projectList.flatMap((p) => p.units.flatMap((u) => u.containers.map((c) => c.entity_id))));
+        this.unshown = this.hass && this.config ? unshownEntities(this.hass, this.config, shown) : { missing: [], away: [] };
         const units = new Map(this.projectList.flatMap((p) => p.units.map((u) => [u.key, u] as const)));
         const installs = new Map<string, Install>();
         this.followed = new Map();
@@ -555,13 +581,7 @@ export class WudQueueCard extends LitElement {
         const title = this.config.title ?? this.text("common.title");
         const line = this.config.layout === "line";
         if (projects.length === 0) {
-            if (line) {
-                return this.renderLine(undefined, nothing, { main: this.text("common.no_entities"), parts: [] });
-            }
-            return html`<ha-card style=${this.cardStyle()}>
-                <div class="look-header hd"><div class="look-title hd-title" title=${title}>${title}</div></div>
-                <div class="message">${this.text("common.no_entities")}</div>
-            </ha-card>`;
+            return this.renderProblem(this.hass, title);
         }
 
         const followed = this.followed;
@@ -590,16 +610,15 @@ export class WudQueueCard extends LitElement {
                   ? "stopped"
                   : "current";
         const status = this.statusText(pendingUnits, followed, queue, down);
-        const icon = html`<span class="look-disc hd-icon ${state}"
-            ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
-        ></span>`;
         const action = queue && !this.config.read_only ? this.queueAction(queue, pendingUnits, followed) : nothing;
         if (line) {
-            return this.renderLine(state, action, this.lineParts(projects, pendingUnits, followed, queue, down));
+            const { main, parts } = this.lineParts(projects, pendingUnits, followed, queue, down);
+            return this.renderLine(state, action, { main, parts: [...parts, ...this.unshownParts()] });
         }
         const card = (content: unknown) =>
             html`<ha-card class=${this.cardClass()} style=${this.cardStyle()} @transitionend=${this.slid}>
-                ${this.header(icon, title, status, action)} ${queue && queue.items.length > 0 ? this.progress(queue) : nothing} ${content}
+                ${this.header(this.headerIcon(state), title, status, action)}
+                ${queue && queue.items.length > 0 ? this.progress(queue) : nothing} ${this.unshownLines()} ${content}
             </ha-card>`;
         const rest = (): TemplateResult =>
             this.fold(
@@ -632,24 +651,82 @@ export class WudQueueCard extends LitElement {
     }
 
     /**
-     * The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. Without
-     * a state, as when no entity was found, it has no disc and says so quietly, as the full card does.
+     * With no container to show: that none was found, with the IDs of those listed, or that none of them has data right
+     * now. Of the header only the icon and the title stay.
      */
-    private renderLine(
-        state: HeaderState | undefined,
-        action: unknown,
-        { main, parts }: { main: string; parts: LinePart[] },
-    ): TemplateResult {
+    private renderProblem(hass: HomeAssistant, title: string): TemplateResult {
+        const line = this.config?.layout === "line";
+        const { missing, away } = this.unshown;
+        const text =
+            missing.length === 0 && (away.length > 0 || mqttAway(hass))
+                ? problem("unavailable", this.text("common.unavailable"), { beside: line })
+                : problem("missing", this.text("common.no_entities"), { ids: missing, beside: line });
+        if (line) {
+            return html`<ha-card class="look-line">${text}</ha-card>`;
+        }
+        const icon = this.headerIcon();
+        return html`<ha-card class=${this.cardClass()} style=${this.cardStyle()}>
+            ${
+                icon === nothing && this.untitled()
+                    ? nothing
+                    : html`<div class="look-header hd">
+                          ${icon}
+                          <div class="look-title hd-title" title=${title}>${title}</div>
+                      </div>`
+            }
+            ${text}
+        </ha-card>`;
+    }
+
+    /** The listed entities that have no row, as a text, an icon and their IDs for each kind there is. */
+    private unshownTexts(): { text: string; icon: string; ids: string[] }[] {
+        return (
+            [
+                ["missing", "mdi:help-circle-outline"],
+                ["away", "mdi:cloud-off-outline"],
+            ] as const
+        )
+            .map(([kind, icon]) => ({ text: this.count(kind, this.unshown[kind].length), icon, ids: this.unshown[kind] }))
+            .filter(({ ids }) => ids.length > 0);
+    }
+
+    private unshownLines(): TemplateResult[] {
+        return this.unshownTexts().map(
+            ({ text, icon, ids }) =>
+                html`<div class="look-message unshown">
+                    <ha-icon icon=${icon}></ha-icon>
+                    <div class="look-message-text"><span class="look-message-words">${text}</span> ${idsInfo(ids)}</div>
+                </div>`,
+        );
+    }
+
+    /** The same on the line, which has no room for the button, so the IDs are its tooltip. */
+    private unshownParts(): LinePart[] {
+        return this.unshownTexts().map(({ text, icon, ids }) => ({ long: text, icon, short: ids.length, title: ids.join(", ") }));
+    }
+
+    /**
+     * The icon before the title, which tells at a glance what the status line under it says: its picture unless the user
+     * has chosen one, and its colour unless the user has turned it off.
+     */
+    private headerIcon(state?: HeaderState): TemplateResult | typeof nothing {
+        const { icon, icon_color: color } = this.config!;
+        const custom = iconModeOf(this.config!) === "custom";
+        if (custom && !icon) {
+            return nothing;
+        }
+        const picture = custom ? icon : state ? HEADER_ICONS[state] : STATELESS_ICON;
+        return html`<span class="look-disc hd-icon ${color === false ? "" : (state ?? "")}"
+            ><ha-icon class=${!custom && state === "running" ? "spin" : ""} icon=${picture!}></ha-icon
+        ></span>`;
+    }
+
+    /** The line: the state's disc, the status in words in its colour, the rest after it, and the header's button. */
+    private renderLine(state: HeaderState, action: unknown, { main, parts }: { main: string; parts: LinePart[] }): TemplateResult {
         const classes = ["as-line", "look-line", `look-fit-${this.lineFit.rest}`, this.lineFit.label ? "" : "look-line-iconic"];
         return html`<ha-card class=${classes.join(" ")}>
-            ${
-                state
-                    ? html`<span class="look-disc hd-icon ${state}"
-                          ><ha-icon class=${state === "running" ? "spin" : ""} icon=${HEADER_ICONS[state]}></ha-icon
-                      ></span>`
-                    : nothing
-            }
-            <span class="look-line-main line-tone ${state ?? "muted"}" title=${main}>${main}</span>
+            ${this.headerIcon(state)}
+            <span class="look-line-main line-tone ${state}" title=${main}>${main}</span>
             ${lineRest(parts, this.lineFit)} ${action}
         </ha-card>`;
     }
@@ -727,7 +804,7 @@ export class WudQueueCard extends LitElement {
     }
 
     /** The header: the icon and the title, or without a title the status line in its place, and the line under it. */
-    private header(icon: TemplateResult, title: string, status: string, action: unknown): TemplateResult {
+    private header(icon: TemplateResult | typeof nothing, title: string, status: string, action: unknown): TemplateResult {
         if (this.untitled()) {
             return html`<div class="look-header hd">
                 ${icon}
@@ -797,7 +874,10 @@ export class WudQueueCard extends LitElement {
         const days = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 86_400_000));
         const [n, unit] =
             days < 60 ? [days, "day"] : days < 730 ? [Math.round(days / 30.44), "month"] : [Math.round(days / 365.25), "year"];
-        return new Intl.NumberFormat(this.language(), { style: "unit", unit, unitDisplay: "short" }).format(n);
+        const key = `${this.language()}|${unit}`;
+        const format = ageFormats.get(key) ?? new Intl.NumberFormat(this.language(), { style: "unit", unit, unitDisplay: "short" });
+        ageFormats.set(key, format);
+        return format.format(n);
     }
 
     /** The line under the title, or in its place without one: what is going on, what is waiting, or what isn't running. */
@@ -1178,6 +1258,7 @@ export class WudQueueCard extends LitElement {
         return [
             lookHeader,
             lookLine,
+            lookMessage,
             lookScroll,
             css`
                 /* A column held to its rows: the header and the bottom line stay put and the list scrolls. */
@@ -1226,8 +1307,7 @@ export class WudQueueCard extends LitElement {
                 }
 
                 /* The disc before the title takes the colour of the card's state. Green is for nothing to do. */
-                .hd-icon,
-                .line-tone {
+                :is(.hd-icon, .line-tone).current {
                     --look-state: var(--success-color, #43a047);
                 }
 
@@ -1247,10 +1327,6 @@ export class WudQueueCard extends LitElement {
                    when_quiet's line already is. */
                 .line-tone {
                     color: var(--look-state);
-                }
-
-                .line-tone.muted {
-                    color: var(--secondary-text-color);
                 }
 
                 .as-line .warns {
@@ -1289,10 +1365,9 @@ export class WudQueueCard extends LitElement {
                     text-overflow: ellipsis;
                 }
 
-                .message {
+                /* How many of the listed containers have no row. */
+                .unshown {
                     margin-top: 8px;
-                    font-size: 13px;
-                    color: var(--secondary-text-color);
                 }
 
                 /* The card's one call to action, so it looks like one on any theme. */
@@ -1417,6 +1492,34 @@ export class WudQueueCard extends LitElement {
                     margin-top: 10px;
                     margin-inline-start: calc(-1 * var(--wq-tint));
                     padding-inline-start: var(--wq-tint);
+                }
+
+                /*
+                 * The scrollbar starts and ends where the list's content does: at a panel's edge, and otherwise at the text
+                 * of the first and last rows, whose paddings the track leaves out.
+                 */
+                .list::-webkit-scrollbar-track {
+                    margin-block: 4px;
+                }
+
+                .list:has(.group)::-webkit-scrollbar-track {
+                    margin-block: 13px;
+                }
+
+                .list:has(.body > .panel:first-child, .body > .fold:first-child .rest > .panel:first-child)::-webkit-scrollbar-track {
+                    margin-top: 0;
+                }
+
+                .list:has(
+                        .body > .panel:last-child,
+                        .body > .panel:has(+ .fold:not(.open)),
+                        .body > .fold.open .rest > .panel:last-child
+                    )::-webkit-scrollbar-track {
+                    margin-bottom: 0;
+                }
+
+                .list:has(.group:last-child > .fold.open)::-webkit-scrollbar-track {
+                    margin-bottom: 8px;
                 }
 
                 /* Following its content, the list is as tall as its rows, up to the height the config gives it. */

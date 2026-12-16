@@ -48,6 +48,30 @@ export function selectedEntities(hass: HomeAssistant, config: WudQueueCardConfig
     });
 }
 
+const isAway = (entity: HassEntity | undefined): boolean => entity?.state === "unavailable" || entity?.state === "unknown";
+
+/** The listed entities the card has no row for, `shown` being those it has: the missing or not WUD's, and those with no data right now. */
+export function unshownEntities(
+    hass: HomeAssistant,
+    config: WudQueueCardConfig,
+    shown: Set<string>,
+): { missing: string[]; away: string[] } {
+    const unshown = [...new Set(config.entities ?? [])].filter((id) => {
+        const entity = hass.states[id];
+        return !shown.has(id) && !config.exclude?.includes(id) && !(entity && isSelfUpdateHelper(entity));
+    });
+    return { missing: unshown.filter((id) => !isAway(hass.states[id])), away: unshown.filter((id) => isAway(hass.states[id])) };
+}
+
+/**
+ * Whether every update entity from MQTT is unavailable, as while its broker can't be reached. They then have none of the
+ * attributes WUD's are known by, so there being none of WUD's tells nothing.
+ */
+export function mqttAway(hass: HomeAssistant): boolean {
+    const ids = Object.keys(hass.entities ?? {}).filter((id) => id.startsWith("update.") && hass.entities?.[id]?.platform === "mqtt");
+    return ids.length > 0 && ids.every((id) => isAway(hass.states[id]));
+}
+
 function text(value: unknown): string {
     return typeof value === "string" ? value : "";
 }
@@ -208,10 +232,22 @@ export function servicesDone(unit: Unit, install: Install | undefined): number {
     return install ? unit.containers.filter((c) => c.installed === install.targets[c.entity_id]).length : 0;
 }
 
+/** The queue's sensor in each registry looked through, as the frontend hands over a new one whenever it changes. */
+const queueIds = new WeakMap<object, string | undefined>();
+
 /** The WUD Queue integration's sensor, found by its platform so that a renamed entity is found too. */
 export function queueEntityId(hass: HomeAssistant): string | undefined {
-    // The registry is keyed by entity id, so the key is read rather than the entry's own copy of it.
-    return Object.entries(hass.entities ?? {}).find(([id, e]) => e?.platform === "wud_queue" && id.startsWith("sensor."))?.[0];
+    const entities = hass.entities;
+    if (!entities) {
+        return undefined;
+    }
+    if (!queueIds.has(entities)) {
+        queueIds.set(
+            entities,
+            Object.keys(entities).find((id) => id.startsWith("sensor.") && entities[id]?.platform === "wud_queue"),
+        );
+    }
+    return queueIds.get(entities);
 }
 
 /** The WUD Queue integration's queue, or nothing while its sensor is unavailable or the integration isn't there. */

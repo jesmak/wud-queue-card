@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { LANGUAGE_CODES, translate } from "../src/localize/localize";
-import { LAYOUTS, WHEN_QUIET } from "../src/types";
+import { ICON_MODES, LAYOUTS, WHEN_QUIET } from "../src/types";
 
 // The tests run from the repository root.
 const FOLDER = join(process.cwd(), "src", "localize", "languages");
@@ -47,11 +47,23 @@ describe("languages", () => {
         const built = [
             ...["queued", "running", "done", "failed", "not_run", "manual"].map((status) => `status.${status}`),
             ...["service", "start", "version", "timeout"].map((reason) => `error.${reason}`),
-            ...["containers", "not_running", "projects"].flatMap((noun) => [`common.${noun}`, `common.${noun}_one`]),
-            ...["layout", "title", "device", "entities", "exclude", "manual", "when_quiet", "list_rows", "read_only"].map(
-                (field) => `editor.${field}`,
-            ),
+            ...["containers", "not_running", "projects", "missing", "away"].flatMap((noun) => [`common.${noun}`, `common.${noun}_one`]),
+            ...[
+                "layout",
+                "title",
+                "icon_mode",
+                "icon",
+                "icon_color",
+                "device",
+                "entities",
+                "exclude",
+                "manual",
+                "when_quiet",
+                "list_rows",
+                "read_only",
+            ].map((field) => `editor.${field}`),
             ...LAYOUTS.map((layout) => `editor.layout_${layout}`),
+            ...ICON_MODES.map((mode) => `editor.icon_mode_${mode}`),
             ...WHEN_QUIET.map((mode) => `editor.when_quiet_${mode}`),
         ];
         const missing = [...new Set([...named, ...built])].filter((key) => !english.includes(key));
