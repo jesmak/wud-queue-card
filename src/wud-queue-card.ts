@@ -1277,11 +1277,16 @@ export class WudQueueCard extends LitElement {
                     --wq-tint: 6px;
                 }
 
-                /* Under 400 px the card's padding is 12 px. The scrollbar is in its middle, which leaves a hover 4 px. */
+                /* Under 400 px the card's padding is 12 px. A hover still reaches 4 px. */
                 ha-card.narrow {
                     padding: 12px;
                     --look-pad: 12px;
                     --wq-tint: 4px;
+                }
+
+                /* The scrollbar is 1 px out of the padding's middle, so it stays off a row's hover. */
+                .narrow .list {
+                    --look-before-bar: 5px;
                 }
 
                 button {
@@ -1644,9 +1649,8 @@ export class WudQueueCard extends LitElement {
                 }
 
                 /*
-                 * What lights on hover is drawn inside the row. It reaches 4 px past the row's text at its start, and at
-                 * its end stops 2 px short of the row, so it stays off the scrollbar. It is 2 px off the rule above the
-                 * row and the one under it.
+                 * What lights on hover is drawn inside the row and reaches 4 px past the row's text at both ends, which
+                 * keeps it off the scrollbar. It is 2 px off the rule above the row and the one under it.
                  */
                 .row {
                     /* Keeps the lit area behind the row's own content and in front of what is behind the row. */
@@ -1656,7 +1660,7 @@ export class WudQueueCard extends LitElement {
                 .row::after {
                     content: "";
                     position: absolute;
-                    inset: 3px 2px 2px calc(var(--wq-tint) - 4px);
+                    inset: 3px calc(var(--wq-tint) - 4px) 2px;
                     z-index: -1;
                     border-radius: 8px;
                 }
@@ -1728,15 +1732,6 @@ export class WudQueueCard extends LitElement {
 
                 .ico.failed {
                     color: var(--error-color, #db4437);
-                }
-
-                /*
-                 * A row in a panel, or as far in as one, is clear of the scrollbar already, so its lit area reaches as
-                 * far at its end as at its start and is as far from the panel's edge on both sides.
-                 */
-                .panel > .row::after,
-                .plain > .row::after {
-                    right: calc(var(--wq-tint) - 4px);
                 }
 
                 .ico.slot {
