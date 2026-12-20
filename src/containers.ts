@@ -30,12 +30,37 @@ function isSelfUpdateHelper(entity: HassEntity): boolean {
     return /-self-update-\d+$/.test(String(entity.attributes.name ?? ""));
 }
 
+/** The update entities in each registry looked through, all and MQTT's, as the frontend hands over a new one whenever it changes. */
+const updateIds = new WeakMap<object, { all: string[]; mqtt: string[] }>();
+
+/**
+ * The registry's update entities, looked through again only when the registry changes, not on every state change in the
+ * house. WUD gives each of its entities a unique ID, so they are all in the registry.
+ */
+function updateEntities(hass: HomeAssistant): { all: string[]; mqtt: string[] } {
+    const entities = hass.entities;
+    if (!entities) {
+        return { all: [], mqtt: [] };
+    }
+    let found = updateIds.get(entities);
+    if (!found) {
+        const all = Object.keys(entities)
+            .filter((id) => id.startsWith("update."))
+            .sort();
+        found = { all, mqtt: all.filter((id) => entities[id]?.platform === "mqtt") };
+        updateIds.set(entities, found);
+    }
+    return found;
+}
+
 /** Every WUD update entity, for the editor and for a card set to find them itself. */
 export function wudEntities(hass: HomeAssistant, device?: string): string[] {
-    return Object.keys(hass.states)
-        .filter((id) => isWud(hass.states[id]) && !isSelfUpdateHelper(hass.states[id] as HassEntity))
-        .filter((id) => !device || hass.entities?.[id]?.device_id === device)
-        .sort();
+    return updateEntities(hass).all.filter(
+        (id) =>
+            isWud(hass.states[id]) &&
+            !isSelfUpdateHelper(hass.states[id] as HassEntity) &&
+            (!device || hass.entities?.[id]?.device_id === device),
+    );
 }
 
 /** The entities the card shows: the listed ones, or the ones it finds, without the excluded ones. */
@@ -68,7 +93,7 @@ export function unshownEntities(
  * attributes WUD's are known by, so there being none of WUD's tells nothing.
  */
 export function mqttAway(hass: HomeAssistant): boolean {
-    const ids = Object.keys(hass.entities ?? {}).filter((id) => id.startsWith("update.") && hass.entities?.[id]?.platform === "mqtt");
+    const ids = updateEntities(hass).mqtt;
     return ids.length > 0 && ids.every((id) => isAway(hass.states[id]));
 }
 

@@ -45,6 +45,21 @@ describe("which entities are shown", () => {
         expect(selectedEntities(state, { type: "custom:wud-queue-card" })).not.toContain("update.router");
     });
 
+    it("finds an entity added to a new registry, and leaves out one the registry no longer has", () => {
+        const before = hass();
+        expect(wudEntities(before)).not.toContain("update.new_one");
+        const added = entity("update.new_one", { image: "library/nginx", installed: "1.0.0", name: "new_one" });
+        const rest = { ...before.entities };
+        delete rest["update.cache"];
+        const after = {
+            ...before,
+            states: { ...before.states, [added.entity_id]: added },
+            entities: { ...rest, [added.entity_id]: { entity_id: added.entity_id, device_id: "wud1" } },
+        };
+        expect(wudEntities(after)).toContain("update.new_one");
+        expect(wudEntities(after)).not.toContain("update.cache");
+    });
+
     it("skips an unavailable entity", () => {
         const gone = entity("update.gone", { image: "x/y", installed: "1", state: "unavailable" });
         expect(containerOf(gone)).toBeUndefined();

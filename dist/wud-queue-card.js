@@ -617,8 +617,24 @@ function isWud(entity) {
 function isSelfUpdateHelper(entity) {
   return /-self-update-\d+$/.test(String(entity.attributes.name ?? ""));
 }
+var updateIds = /* @__PURE__ */ new WeakMap();
+function updateEntities(hass) {
+  const entities = hass.entities;
+  if (!entities) {
+    return { all: [], mqtt: [] };
+  }
+  let found = updateIds.get(entities);
+  if (!found) {
+    const all = Object.keys(entities).filter((id) => id.startsWith("update.")).sort();
+    found = { all, mqtt: all.filter((id) => entities[id]?.platform === "mqtt") };
+    updateIds.set(entities, found);
+  }
+  return found;
+}
 function wudEntities(hass, device) {
-  return Object.keys(hass.states).filter((id) => isWud(hass.states[id]) && !isSelfUpdateHelper(hass.states[id])).filter((id) => !device || hass.entities?.[id]?.device_id === device).sort();
+  return updateEntities(hass).all.filter(
+    (id) => isWud(hass.states[id]) && !isSelfUpdateHelper(hass.states[id]) && (!device || hass.entities?.[id]?.device_id === device)
+  );
 }
 function selectedEntities(hass, config) {
   const exclude = new Set(config.exclude ?? []);
@@ -637,7 +653,7 @@ function unshownEntities(hass, config, shown) {
   return { missing: unshown.filter((id) => !isAway(hass.states[id])), away: unshown.filter((id) => isAway(hass.states[id])) };
 }
 function mqttAway(hass) {
-  const ids = Object.keys(hass.entities ?? {}).filter((id) => id.startsWith("update.") && hass.entities?.[id]?.platform === "mqtt");
+  const ids = updateEntities(hass).mqtt;
   return ids.length > 0 && ids.every((id) => isAway(hass.states[id]));
 }
 function text(value) {
